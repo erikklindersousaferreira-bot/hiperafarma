@@ -3,19 +3,28 @@ chcp 65001 >nul
 title Monitoramento Inteligente - Motor de IA
 cd /d "%~dp0"
 
-rem 1) Python instalado?
-where py >nul 2>nul
-if errorlevel 1 (
-  echo Python nao encontrado. Instale o Python 3.11 ou 3.12 em https://www.python.org/downloads/
-  echo Marque a opcao "Add python.exe to PATH" na instalacao e rode este arquivo de novo.
+rem 1) Python instalado? (procura o "py", o "python" e as pastas padrao do instalador)
+set "PYEXE="
+where py >nul 2>nul && set "PYEXE=py -3"
+if not defined PYEXE if exist "%LOCALAPPDATA%\Programs\Python\Python312\python.exe" set "PYEXE="%LOCALAPPDATA%\Programs\Python\Python312\python.exe""
+if not defined PYEXE if exist "%LOCALAPPDATA%\Programs\Python\Python311\python.exe" set "PYEXE="%LOCALAPPDATA%\Programs\Python\Python311\python.exe""
+if not defined PYEXE if exist "C:\Program Files\Python312\python.exe" set "PYEXE="C:\Program Files\Python312\python.exe""
+if not defined PYEXE (
+  where python >nul 2>nul && python -c "import sys; sys.exit(0 if sys.version_info>=(3,10) else 1)" >nul 2>nul && set "PYEXE=python"
+)
+if not defined PYEXE (
+  echo Python nao encontrado.
+  echo Instale com:  winget install -e --id Python.Python.3.12
+  echo Depois FECHE e ABRA o VS Code ^(ou o terminal^) e rode este arquivo de novo.
   pause
   exit /b 1
 )
+echo Usando Python: %PYEXE%
 
 rem 2) Ambiente isolado (so na primeira vez)
 if not exist ".venv\instalado.ok" (
   echo Preparando o motor ^(so na primeira vez, pode levar alguns minutos^)...
-  if not exist ".venv\Scripts\python.exe" py -3 -m venv .venv || goto erro
+  if not exist ".venv\Scripts\python.exe" %PYEXE% -m venv .venv || goto erro
   ".venv\Scripts\python" -m pip install --upgrade pip >nul
   ".venv\Scripts\python" -m pip install -r requirements.txt || goto erro
   echo ok> ".venv\instalado.ok"

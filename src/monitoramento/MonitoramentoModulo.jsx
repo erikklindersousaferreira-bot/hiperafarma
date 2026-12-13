@@ -6,9 +6,15 @@ import { K, botao } from "./estilo";
 import Icone from "./Icone";
 import AoVivo from "./AoVivo";
 import Diagnostico from "./Diagnostico";
+import Zonas from "./Zonas";
+import VisaoGeral from "./VisaoGeral";
+import Historico from "./Historico";
 
 const ABAS = [
+  { id: "visao-geral", label: "Visão geral" },
   { id: "ao-vivo", label: "Ao vivo" },
+  { id: "zonas", label: "Zonas" },
+  { id: "historico", label: "Histórico de visitas" },
   { id: "diagnostico", label: "Diagnóstico" },
 ];
 
@@ -17,6 +23,7 @@ export default function MonitoramentoModulo() {
   const [offline, setOffline] = useState(false);
   const [liberado, setLiberado] = useState(!!tokenAtual());
   const [aba, setAba] = useState("ao-vivo");
+  const irPara = useCallback((id) => setAba(id), []);
   const ultimoPing = useRef(0);
 
   const verificar = useCallback(async () => {
@@ -82,16 +89,20 @@ export default function MonitoramentoModulo() {
         <Desbloqueio senhaConfigurada={saude.senha_configurada} onLiberado={() => { ultimoPing.current = Date.now(); setLiberado(true); }} />
       ) : (
         <>
-          <div role="tablist" style={{ display: "flex", gap: 20, borderBottom: `1px solid ${K.linha}`, marginBottom: 16 }}>
+          <div role="tablist" style={{ display: "flex", gap: 20, overflowX: "auto", borderBottom: `1px solid ${K.linha}`, marginBottom: 16 }}>
             {ABAS.map((a) => (
               <button key={a.id} role="tab" aria-selected={aba === a.id} type="button" onClick={() => setAba(a.id)} style={{
                 background: "none", border: "none", padding: "8px 0", marginBottom: -1, cursor: "pointer", fontFamily: "inherit",
-                fontSize: 14, fontWeight: aba === a.id ? 700 : 500, color: aba === a.id ? K.azul : K.textoSec,
+                fontSize: 14, whiteSpace: "nowrap", fontWeight: aba === a.id ? 700 : 500, color: aba === a.id ? K.azul : K.textoSec,
                 borderBottom: `2px solid ${aba === a.id ? K.amarelo : "transparent"}`,
               }}>{a.label}</button>
             ))}
           </div>
-          {aba === "ao-vivo" ? <AoVivo onBloqueado={aoBloquear} /> : <Diagnostico onBloqueado={aoBloquear} />}
+          {aba === "visao-geral" ? <VisaoGeral onBloqueado={aoBloquear} irPara={irPara} />
+            : aba === "ao-vivo" ? <AoVivo onBloqueado={aoBloquear} />
+              : aba === "zonas" ? <Zonas onBloqueado={aoBloquear} />
+                : aba === "historico" ? <Historico onBloqueado={aoBloquear} />
+                  : <Diagnostico onBloqueado={aoBloquear} />}
         </>
       )}
     </div>

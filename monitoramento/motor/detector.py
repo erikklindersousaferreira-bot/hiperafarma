@@ -33,8 +33,11 @@ class Detector:
             raise FileNotFoundError(f"Modelo não encontrado: {caminho_modelo}. Rode baixar_modelo.py.")
         opcoes = ort.SessionOptions()
         opcoes.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        # deixa 1 núcleo livre pro resto do computador (câmera, navegador)
-        opcoes.intra_op_num_threads = threads or max(1, (os.cpu_count() or 2) - 1)
+        # Poucas threads rendem mais: em processador de notebook (núcleos rápidos + econômicos),
+        # usar todos os núcleos faz a IA esperar pelos núcleos lentos e fica MUITO mais devagar.
+        opcoes.intra_op_num_threads = threads or max(1, min(4, (os.cpu_count() or 2) // 2))
+        opcoes.inter_op_num_threads = 1
+        opcoes.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
         provedores = [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
         self.sessao = ort.InferenceSession(str(caminho_modelo), opcoes, providers=provedores)
         self.provedor = self.sessao.get_providers()[0]

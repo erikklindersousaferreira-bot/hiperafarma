@@ -43,6 +43,10 @@ PADRAO = {
     "stream_largura_max": 960,
     "stream_qualidade_jpeg": 72,
     "stream_fps_max": 15,
+    # atendentes: cor(es) da camisa do uniforme (ex.: ["branco"]) — vazio = não usa uniforme
+    "uniforme_cores": [],
+    # segundos na área do balcão para considerar a pessoa atendente
+    "balcao_min_s": 20,
     # retenção dos registros de teste no SQLite (dias)
     "retencao_dias": 7,
     # unidade desta fase: nunca uma farmácia real
@@ -67,3 +71,8 @@ def carregar() -> dict:
             cfg["dispositivo_id"] = f"disp-{uuid.uuid4().hex[:12]}"
         ARQ_CONFIG.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
         return cfg
+
+
+def salvar(cfg: dict) -> None:
+    with _trava:
+        ARQ_CONFIG.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")

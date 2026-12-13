@@ -2,10 +2,12 @@
 // Cada camada (caixas, números, roupas, trilhas) liga/desliga sem pedir nada de novo ao motor.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, Bloqueado, tokenAtual, wsUrl } from "./motorApi";
-import { K, CORES_ROUPA, botao, corCliente, fonteMono, num, rotulo } from "./estilo";
+import { K, CORES_ROUPA, botao, corCliente, fonteMono, fmtSeg, num, rotulo } from "./estilo";
 import Icone from "./Icone";
+import { setaPorta } from "./Zonas";
 
 const CAMADAS = [
+  { id: "zonas", label: "Zonas" },
   { id: "caixas", label: "Caixas" },
   { id: "numeros", label: "Números" },
   { id: "roupas", label: "Roupas" },
@@ -17,7 +19,15 @@ const TIPO_EVENTO = {
   recuperado: { txt: "reconhecido de novo", cor: K.azulClaro },
   inconclusivo: { txt: "inconclusivo", cor: K.amarelo },
   encerrado: { txt: "rastreamento encerrado", cor: K.textoTer },
+  entrada: { txt: "entrou na loja", cor: K.verde },
+  saida: { txt: "saiu da loja", cor: K.vermelho },
+  chegou_caixa: { txt: "chegou ao caixa", cor: "#16A34A" },
+  chegou_atendimento: { txt: "chegou ao atendimento", cor: "#2563EB" },
+  chegou_fila: { txt: "entrou na fila", cor: "#7C3AED" },
+  atendente: { txt: "é atendente", cor: "#0891B2" },
 };
+const COR_ATENDENTE = "#94A3B8";
+const nomePessoa = (p) => `${p.atendente ? "Atendente" : "Cliente"} ${num(p.cliente)}`;
 
 export default function AoVivo({ onBloqueado }) {
   const canvas = useRef(null);
@@ -31,7 +41,7 @@ export default function AoVivo({ onBloqueado }) {
   const [eventos, setEventos] = useState([]);
   const [conexao, setConexao] = useState("desconectado");
   const [modo, setModo] = useState("ia");               // ia | original
-  const [camadas, setCamadas] = useState({ caixas: true, numeros: true, roupas: true, trilhas: true });
+  const [camadas, setCamadas] = useState({ zonas: true, caixas: true, numeros: true, roupas: true, trilhas: true });
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
   const opcoes = useRef({ modo, camadas });
@@ -67,8 +77,9 @@ export default function AoVivo({ onBloqueado }) {
     if (md !== "ia" || !m?.pessoas) return;
     const W = cv.width, H = cv.height;
     const esc = Math.max(1, W / 960);
+    if (cm.zonas && m.zonas?.length) desenharZonas(ctx, m.zonas, W, H, esc);
     for (const p of m.pessoas) {
-      const cor = corCliente(p.cliente);
+      const cor = p.atendente ? COR_ATENDENTE : corCliente(p.cliente);
       const [x1, y1, x2, y2] = [p.caixa[0] * W, p.caixa[1] * H, p.caixa[2] * W, p.caixa[3] * H];
       if (cm.trilhas && p.trilha?.length > 1) {
         ctx.strokeStyle = cor; ctx.globalAlpha = 0.7; ctx.lineWidth = 2 * esc; ctx.beginPath();
@@ -76,10 +87,13 @@ export default function AoVivo({ onBloqueado }) {
         ctx.stroke(); ctx.globalAlpha = 1;
       }
       if (cm.caixas) {
-        ctx.strokeStyle = cor; ctx.lineWidth = 2 * esc; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+        ctx.strokeStyle = cor; ctx.lineWidth = 2 * esc;
+        if (p.atendente) ctx.setLineDash([6 * esc, 4 * esc]);
+        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+        ctx.setLineDash([]);
       }
       const linhas = [];
-      if (cm.numeros) linhas.push(`Cliente ${num(p.cliente)}`);
+      if (cm.numeros) linhas.push(nomePessoa(p));
       if (cm.roupas && (p.camisa || p.calca)) linhas.push(`${p.camisa || "?"} / ${p.calca || "?"}`);
       if (linhas.length) {
         ctx.font = `600 ${12 * esc}px Inter, sans-serif`;
@@ -148,6 +162,10 @@ export default function AoVivo({ onBloqueado }) {
     return () => clearInterval(id);
   }, [tratar]);
 
+  const marcar = async (p) => {
+    try { await api.marcarPessoa(p.cliente, p.atendente ? "cliente" : "atendente"); } catch (e) { tratar(e); }
+  };
+
   const acao = async (fn) => {
     setOcupado(true); setErro("");
     try { setStatus(await fn()); } catch (e) { tratar(e); }
@@ -208,6 +226,19 @@ export default function AoVivo({ onBloqueado }) {
           </div>
         </div>
 
+        {/* Contadores */}
+        {quadro?.contadores ? (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+            <Contador t="Entradas" v={quadro.contadores.entradas} />
+            <Contador t="Saídas" v={quadro.contadores.saidas} />
+            <Contador t="Na loja" v={quadro.contadores.clientes_na_loja} destaque />
+            <Contador t="No caixa" v={quadro.contadores.no_caixa_agora} />
+            <Contador t="Passaram no caixa" v={quadro.contadores.passaram_caixa} />
+            <Contador t="Atendentes" v={quadro.contadores.atendentes_na_imagem} />
+            {!quadro.zonas?.length ? <span style={{ alignSelf: "center", fontSize: 12.5, color: "#92400E" }}>Sem zonas: marque a porta e o caixa na aba Zonas.</span> : null}
+          </div>
+        ) : null}
+
         {/* Vídeo */}
         <div style={{ position: "relative", background: K.tela, borderRadius: 10, overflow: "hidden", aspectRatio: quadro ? `${quadro.largura} / ${quadro.altura}` : "16 / 9", border: `1px solid ${K.telaLinha}` }}>
           <canvas ref={canvas} style={{ display: semImagem ? "none" : "block", width: "100%", height: "100%" }} aria-label="Imagem da câmera" />
@@ -251,15 +282,25 @@ export default function AoVivo({ onBloqueado }) {
           {rodando && pessoas.length === 0 ? <li style={{ padding: "14px 16px", fontSize: 13, color: K.textoTer }}>Ninguém na imagem.</li> : null}
           {pessoas.map((p) => (
             <li key={p.cliente} style={{ display: "grid", gridTemplateColumns: "auto 1fr auto", gap: 10, alignItems: "center", padding: "10px 16px", borderBottom: `1px solid ${K.fundo}` }}>
-              <span style={{ width: 4, height: 28, borderRadius: 2, background: corCliente(p.cliente) }} />
+              <span style={{ width: 4, height: 28, borderRadius: 2, background: p.atendente ? COR_ATENDENTE : corCliente(p.cliente) }} />
               <span style={{ minWidth: 0 }}>
-                <span style={{ display: "block", fontWeight: 700, fontSize: 13 }}>Cliente {num(p.cliente)}</span>
+                <span style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, fontSize: 13 }}>
+                  {nomePessoa(p)}
+                  {p.na_loja ? <Etiqueta cor={K.verde}>na loja</Etiqueta> : null}
+                  {(p.zonas || []).map((z) => <Etiqueta key={z} cor={K.azulClaro}>{z}</Etiqueta>)}
+                </span>
                 <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: K.textoSec }}>
                   <Amostra cor={p.camisa} /> {p.camisa || "?"} <Amostra cor={p.calca} /> {p.calca || "?"}
                   {p.recuperacoes ? <span title="Vezes que a IA reconheceu de novo depois de sumir"> · ↺{p.recuperacoes}</span> : null}
                 </span>
               </span>
-              <span style={{ fontSize: 12, color: K.textoSec, fontFamily: fonteMono }}>{fmtSeg(p.na_imagem_s)}</span>
+              <span style={{ display: "grid", justifyItems: "end", gap: 3 }}>
+                <span style={{ fontSize: 12, color: K.textoSec, fontFamily: fonteMono }}>{fmtSeg(p.na_imagem_s)}</span>
+                <button type="button" onClick={() => marcar(p)} title={p.atendente ? `Atendente por: ${p.motivo_atendente || "regra"}. Clique para tratar como cliente.` : "Marcar esta pessoa como atendente"}
+                  style={{ fontSize: 11, height: 22, padding: "0 7px", borderRadius: 6, border: `1px solid ${K.linhaForte}`, background: K.branco, color: K.textoSec, cursor: "pointer", fontFamily: "inherit", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <Icone nome="cracha" tamanho={11} /> {p.atendente ? "É cliente" : "É atendente"}
+                </button>
+              </span>
             </li>
           ))}
         </ul>
@@ -275,7 +316,7 @@ export default function AoVivo({ onBloqueado }) {
                 <span style={{ color: K.textoTer, fontFamily: fonteMono }}>{new Date(e.t * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).slice(0, 8)}</span>
                 <span>
                   <span style={{ display: "inline-block", width: 6, height: 6, borderRadius: "50%", background: tp.cor, marginRight: 6, verticalAlign: 1 }} />
-                  {e.cliente ? <strong>Cliente {num(e.cliente)} </strong> : null}{tp.txt}
+                  {e.cliente ? <strong>{num(e.cliente)} </strong> : null}{tp.txt}
                   {e.detalhe ? <span style={{ display: "block", color: K.textoTer, marginLeft: 12 }}>{e.detalhe}</span> : null}
                 </span>
               </li>
@@ -300,8 +341,44 @@ function Amostra({ cor }) {
   return <span style={{ width: 10, height: 10, borderRadius: 3, background: CORES_ROUPA[cor] || "#E5E7EB", border: "1px solid rgba(0,0,0,0.15)", display: "inline-block" }} />;
 }
 
-function fmtSeg(s) {
-  if (s == null) return "—";
-  const m = Math.floor(s / 60);
-  return m ? `${m}min ${Math.floor(s % 60)}s` : `${Math.floor(s)}s`;
+function Contador({ t, v, destaque }) {
+  return (
+    <span style={{ display: "inline-flex", alignItems: "baseline", gap: 6, padding: "5px 10px", borderRadius: 8, background: K.branco, border: `1px solid ${destaque ? K.amarelo : K.linha}` }}>
+      <span style={{ fontSize: 11.5, color: K.textoSec }}>{t}</span>
+      <b style={{ fontSize: 15, color: K.azul, fontVariantNumeric: "tabular-nums" }}>{v ?? 0}</b>
+    </span>
+  );
+}
+
+function Etiqueta({ cor, children }) {
+  return <span style={{ fontSize: 10.5, fontWeight: 700, color: cor, border: `1px solid ${cor}55`, borderRadius: 4, padding: "0 4px", lineHeight: "15px" }}>{children}</span>;
+}
+
+function desenharZonas(ctx, zonas, W, H, esc) {
+  ctx.save();
+  ctx.font = `700 ${11 * esc}px Inter, sans-serif`;
+  for (const z of zonas) {
+    const cor = z.cor || "#888";
+    const pts = z.pontos.map(([x, y]) => [x * W, y * H]);
+    if (z.tipo === "porta") {
+      ctx.strokeStyle = cor; ctx.lineWidth = 3 * esc;
+      ctx.beginPath(); ctx.moveTo(...pts[0]); ctx.lineTo(...pts[1]); ctx.stroke();
+      const s = setaPorta(z.pontos[0], z.pontos[1], z.lado_dentro, W / H);
+      ctx.lineWidth = 2 * esc; ctx.beginPath(); ctx.moveTo(s.base[0] * W, s.base[1] * H); ctx.lineTo(s.ponta[0] * W, s.ponta[1] * H); ctx.stroke();
+      ctx.fillStyle = cor; ctx.beginPath(); s.cabeca.forEach(([x, y], i) => (i ? ctx.lineTo(x * W, y * H) : ctx.moveTo(x * W, y * H))); ctx.fill();
+    } else {
+      ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(...p) : ctx.moveTo(...p))); ctx.closePath();
+      ctx.globalAlpha = z.tipo === "ignorar" ? 0.3 : 0.14; ctx.fillStyle = cor; ctx.fill();
+      ctx.globalAlpha = 0.9; ctx.strokeStyle = cor; ctx.lineWidth = 1.5 * esc;
+      if (z.tipo === "ignorar") ctx.setLineDash([5 * esc, 4 * esc]);
+      ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+    }
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const tx = Math.min(...xs) + 4 * esc, ty = Math.min(...ys) - 5 * esc;
+    ctx.fillStyle = "rgba(11,18,32,0.75)";
+    const larg = ctx.measureText(z.nome).width + 8 * esc;
+    ctx.fillRect(tx - 4 * esc, ty - 12 * esc, larg, 16 * esc);
+    ctx.fillStyle = "#fff"; ctx.fillText(z.nome, tx, ty);
+  }
+  ctx.restore();
 }

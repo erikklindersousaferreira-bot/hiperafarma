@@ -81,3 +81,40 @@ def test_modulo_desativado(cliente):
         assert c.get("/api/saude").json()["modulo_ativo"] is False
     finally:
         app_mod.CFG["modulo_ativo"] = True
+
+
+def _entrar(c):
+    r = c.post("/api/auth/desbloquear", json={"senha": "Senha#DeTeste2026"}, headers={"Origin": ORIGEM_OK})
+    return {"Origin": ORIGEM_OK, "Authorization": f"Bearer {r.json()['token']}"}
+
+
+def test_zonas_salvar_ler_e_validar(cliente):
+    c, _ = cliente
+    assert c.get("/api/zonas?camera=0", headers={"Origin": ORIGEM_OK}).status_code == 401
+    h = _entrar(c)
+    zonas = [
+        {"id": "porta1", "tipo": "porta", "nome": "Porta", "cor": "#F5A800", "pontos": [[0.2, 0.8], [0.8, 0.8]], "lado_dentro": -1},
+        {"id": "caixa1", "tipo": "caixa", "nome": "Caixa", "pontos": [[0.6, 0.1], [0.9, 0.1], [0.9, 0.4]]},
+    ]
+    r = c.put("/api/zonas?camera=0", json={"zonas": zonas}, headers=h)
+    assert r.status_code == 200, r.text
+    lidas = c.get("/api/zonas?camera=0", headers=h).json()["zonas"]
+    assert [z["tipo"] for z in lidas] == ["porta", "caixa"] and lidas[0]["lado_dentro"] == -1
+    ruim = [{"id": "x", "tipo": "caixa", "nome": "X", "pontos": [[0.1, 0.1], [2, 0.1], [0.5, 0.5]]}]
+    assert c.put("/api/zonas?camera=0", json={"zonas": ruim}, headers=h).status_code == 400
+    ruim = [{"id": "x", "tipo": "porta", "nome": "X", "pontos": [[0.1, 0.1]]}]
+    assert c.put("/api/zonas?camera=0", json={"zonas": ruim}, headers=h).status_code == 400
+    ruim = [{"id": "x", "tipo": "piscina", "nome": "X", "pontos": [[0.1, 0.1], [0.2, 0.2], [0.3, 0.1]]}]
+    assert c.put("/api/zonas?camera=0", json={"zonas": ruim}, headers=h).status_code == 400
+
+
+def test_config_atendentes_e_visao_geral(cliente):
+    c, _ = cliente
+    h = _entrar(c)
+    r = c.put("/api/config/atendentes", json={"uniforme_cores": ["branco"], "balcao_min_s": 30}, headers=h)
+    assert r.status_code == 200 and r.json()["uniforme_cores"] == ["branco"]
+    assert c.put("/api/config/atendentes", json={"uniforme_cores": ["dourado"]}, headers=h).status_code == 400
+    v = c.get("/api/visao-geral", headers=h).json()
+    assert v["entradas"] == 0 and len(v["por_hora"]) == 24
+    assert c.get("/api/visitas?dia=2026-13-40", headers=h).status_code == 400
+    assert c.get("/api/visitas", headers=h).json()["visitas"] == []

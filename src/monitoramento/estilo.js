@@ -42,3 +42,30 @@ export const botao = (tipo = "secundario", desativado = false) => ({
 });
 
 export const rotulo = { fontSize: 11, fontWeight: 600, color: K.textoTer, textTransform: "uppercase", letterSpacing: "0.04em" };
+
+// Zonas marcadas na imagem
+export const TIPOS_ZONA = {
+  porta: { label: "Porta", dica: "Linha: quem atravessa entra ou sai da loja", cor: "#F5A800" },
+  caixa: { label: "Caixa", dica: "Área onde o cliente paga", cor: "#16A34A" },
+  atendimento: { label: "Atendimento", dica: "Frente do balcão, lado do cliente", cor: "#2563EB" },
+  fila: { label: "Fila", dica: "Onde o cliente espera", cor: "#7C3AED" },
+  balcao: { label: "Balcão (atendentes)", dica: "Atrás do balcão: quem fica aqui é atendente", cor: "#0891B2" },
+  ignorar: { label: "Ignorar", dica: "A IA não olha aqui (TV, cartaz, rua, espelho)", cor: "#64748B" },
+};
+
+export const fmtSeg = (s) => {
+  if (s == null) return "—";
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h) return `${h}h ${m}min`;
+  return m ? `${m}min ${Math.floor(s % 60)}s` : `${Math.floor(s)}s`;
+};
+
+export const hora = (t) => (t ? new Date(t * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—");
+
+export const hoje = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+export const cartao = { background: "#FFFFFF", border: "1px solid #E2E7F0", borderRadius: 10 };

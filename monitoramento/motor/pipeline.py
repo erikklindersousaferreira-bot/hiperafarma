@@ -1,5 +1,5 @@
 """
-Liga tudo: câmera -> detector -> rastreador -> pacote pro painel.
+Liga tudo: câmera -> detector -> rastreador -> zonas/visitas -> pacote pro painel.
 
 Roda numa thread separada do servidor web, então um travamento na IA não derruba a API.
 A imagem enviada ao painel é reduzida e comprimida na memória; nada é gravado em disco.
@@ -16,11 +16,13 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from .analise import Analise
 from .aparencia import extrair
 from .banco import Banco
 from .camera import Captura
 from .detector import Detector
 from .rastreador import Entrada, Rastreador
+from .zonas import Zona
 
 
 @dataclass
@@ -56,6 +58,29 @@ class Pipeline:
         self._parar = threading.Event()
         self._thread: threading.Thread | None = None
         self._t0 = time.monotonic()
+        self._parede0 = time.time()
+        self.camera_id: str | None = None
+        self.analise = self._nova_analise()
+        self._visto: dict[int, float] = {}
+
+    def _nova_analise(self) -> Analise:
+        cfg_at = {"uniforme_cores": self.cfg.get("uniforme_cores", []), "balcao_min_s": self.cfg.get("balcao_min_s", 20)}
+
+        def registrar(_tipo, visita):
+            if self.sessao_id is not None:
+                self.banco.salvar_visita(self.sessao_id, visita)
+        return Analise(cfg_at, registrar=registrar)
+
+    def _parede(self, t_rel: float) -> float:
+        return self._parede0 + t_rel
+
+    # ---- zonas e atendentes -------------------------------------------------------
+    def aplicar_zonas(self, zonas: list[dict]) -> None:
+        self.analise.zonas.definir([Zona(z["id"], z["tipo"], z["nome"], z.get("cor") or "#888", z["pontos"],
+                                         bool(z.get("ativa", True)), int(z.get("lado_dentro", 1))) for z in zonas])
+
+    def aplicar_config_atendentes(self) -> None:
+        self.analise.cfg.update({"uniforme_cores": self.cfg.get("uniforme_cores", []), "balcao_min_s": self.cfg.get("balcao_min_s", 20)})
 
     # ---- controle -------------------------------------------------------------
     def iniciar(self, indice: int) -> None:
@@ -67,10 +92,15 @@ class Pipeline:
         self.captura.iniciar()
         self.camera_atual = indice
         cam_id = self.banco.camera(self.cfg["dispositivo_id"], indice, "Câmera integrada" if indice == 0 else f"Câmera {indice}")
+        self.camera_id = cam_id
         self.sessao_id = self.banco.abrir_sessao(cam_id, self.detector.nome_modelo)
         self.rastreador = Rastreador()
+        self.analise = self._nova_analise()
+        self.aplicar_zonas(self.banco.zonas(cam_id))
+        self._visto = {}
         self.eventos_ao_vivo.clear()
         self._t0 = time.monotonic()
+        self._parede0 = time.time()
         self.estado = "rodando"
         self._parar.clear()
         self._thread = threading.Thread(target=self._loop, name="pipeline", daemon=True)
@@ -93,6 +123,7 @@ class Pipeline:
             self.captura.encerrar()
             self.captura = None
         if self.sessao_id is not None:
+            self.banco.fechar_visitas_abertas(self.sessao_id)
             self.banco.fechar_sessao(self.sessao_id)
             self.sessao_id = None
         self.estado = "parado"
@@ -123,13 +154,25 @@ class Pipeline:
                     t_inf = time.perf_counter()
                     dets = self.detector.detectar(img, conf_min=min(conf, self.rastreador.p.conf_baixa + 0.05))
                     self.metricas.inferencia_ms = (time.perf_counter() - t_inf) * 1000
+                    z = self.analise.zonas
+                    # áreas "ignorar" (TV, cartaz, espelho, rua): a pessoa nem entra no rastreamento
+                    dets = [d for d in dets if not z.ignorado(((d.caixa[0] + d.caixa[2]) / 2 / w, d.caixa[3] / h))]
                     entradas = [Entrada(d.caixa, d.confianca, extrair(img, d.caixa)) for d in dets]
                     t = q.capturado_em - self._t0
                     ativos = self.rastreador.atualizar(entradas, t)
+                    agora_p = self._parede(t)
+                    self.analise.atualizar([{
+                        "cliente": tr.cliente,
+                        "pe": ((float(tr.caixa()[0]) + float(tr.caixa()[2])) / 2 / w, float(tr.caixa()[3]) / h),
+                        "camisa": tr.cor_camisa,
+                    } for tr in ativos], w, h, agora_p)
+                    for tr in ativos:
+                        self._visto[tr.cliente] = agora_p
                     self._registrar_eventos()
                     agora_rel = time.monotonic() - self._t0
                     for tr in ativos:
                         b = tr.caixa()
+                        ep = self.analise.estado_pessoa(tr.cliente)
                         pessoas.append({
                             "cliente": tr.cliente,
                             "caixa": [round(float(b[0]) / w, 4), round(float(b[1]) / h, 4), round(float(b[2]) / w, 4), round(float(b[3]) / h, 4)],
@@ -139,6 +182,10 @@ class Pipeline:
                             "na_imagem_s": round(agora_rel - tr.inicio, 1),
                             "recuperacoes": tr.recuperacoes,
                             "trilha": [[round(x / w, 4), round(y / h, 4)] for _, x, y in list(tr.historico)[-25:]],
+                            "atendente": ep.get("atendente", False),
+                            "motivo_atendente": ep.get("motivo_atendente", ""),
+                            "zonas": ep.get("zonas", []),
+                            "na_loja": ep.get("na_loja", False),
                         })
                     janela_n += 1
                     agora = time.monotonic()
@@ -166,6 +213,9 @@ class Pipeline:
                     "fps_ia": round(self.metricas.fps_ia, 1),
                     "latencia_ms": round(self.metricas.latencia_ms),
                     "pessoas": pessoas,
+                    "contadores": self.analise.contadores(),
+                    "zonas": [{"id": zz.id, "tipo": zz.tipo, "nome": zz.nome, "cor": zz.cor, "pontos": zz.pontos,
+                               "lado_dentro": zz.lado_dentro} for zz in self.analise.zonas.zonas if zz.ativa],
                 }
                 with self._trava:
                     self._pacote = Pacote(q.numero, buf.tobytes(), meta)
@@ -179,15 +229,26 @@ class Pipeline:
         while self.rastreador.eventos:
             novos.append(self.rastreador.eventos.popleft())
         if not novos:
+            self._drenar_analise()
             return
         cores = {tr.cliente: (tr.cor_camisa, tr.cor_calca) for tr in self.rastreador.trilhas if tr.cliente}
         for e in novos:
+            if e.tipo == "encerrado" and e.cliente is not None:
+                self.analise.encerrar_pessoa(e.cliente, self._visto.pop(e.cliente, self._parede(e.t)))
             quando = time.time()
             c = cores.get(e.cliente, (None, None))
             item = {"t": quando, "tipo": e.tipo, "cliente": e.cliente, "detalhe": e.detalhe}
             self.eventos_ao_vivo.append(item)
             if self.sessao_id is not None:
                 self.banco.evento(self.sessao_id, quando, e.tipo, e.cliente, e.detalhe, c[0], c[1])
+        self._drenar_analise()
+
+    def _drenar_analise(self) -> None:
+        while self.analise.eventos:
+            e = self.analise.eventos.popleft()
+            self.eventos_ao_vivo.append(e)
+            if self.sessao_id is not None:
+                self.banco.evento(self.sessao_id, e["t"], e["tipo"], e["cliente"], e["detalhe"])
 
     # ---- diagnóstico ---------------------------------------------------------------
     def status(self) -> dict:
@@ -205,6 +266,7 @@ class Pipeline:
             "inferencia_ms": round(self.metricas.inferencia_ms),
             "pessoas_agora": sum(1 for tr in self.rastreador.trilhas if tr.estado == "ativa"),
             "rastreamento": dict(self.rastreador.estat),
+            "zonas_ativas": sum(1 for z in self.analise.zonas.zonas if z.ativa),
             "erros": list(self.metricas.erros)[-10:],
             "modelo": self.detector.nome_modelo,
             "entrada_modelo": f"{self.detector.tamanho[1]}x{self.detector.tamanho[0]}",

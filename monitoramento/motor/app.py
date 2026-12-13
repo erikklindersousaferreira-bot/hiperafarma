@@ -9,22 +9,24 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import statistics
 import time
 from contextlib import asynccontextmanager
 
 import psutil
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, Field
 
 from . import VERSAO
 from .banco import Banco
 from .camera import listar_cameras
-from .config import DADOS, MODELOS, carregar
+from .config import DADOS, MODELOS, carregar, salvar
 from .detector import Detector
 from .pipeline import Pipeline
 from .seguranca import Cofre
+from .zonas import TIPOS
 
 CFG = carregar()
 COFRE = Cofre(DADOS / "seguranca.json", CFG["bloqueio_inatividade_min"], CFG["sessao_max_horas"])
@@ -52,7 +54,7 @@ async def ciclo(app: FastAPI):
     banco = Banco(DADOS / "monitoramento.db")
     banco.preparar_unidade(CFG["unidade"], CFG["dispositivo_id"])
     banco.limpar_antigos(int(CFG["retencao_dias"]))
-    detector = Detector(MODELOS / f"{escolher_modelo()}.onnx")
+    detector = Detector(MODELOS / f"{escolher_modelo()}.onnx", threads=CFG.get("threads_ia") or None)
     ESTADO["banco"] = banco
     ESTADO["pipeline"] = Pipeline(CFG, banco, detector)
     yield
@@ -63,7 +65,7 @@ app = FastAPI(title="Motor IA — Monitoramento Inteligente", version=VERSAO, li
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(ORIGENS),
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
@@ -210,6 +212,166 @@ def diagnostico(_: str = Depends(autorizado)):
     }
 
 
+# ---- zonas -----------------------------------------------------------------------------
+CORES_VALIDAS = {"preto", "branco", "cinza", "vermelho", "laranja", "amarelo", "verde", "azul", "roxo", "rosa", "marrom"}
+
+
+def _camera_id(indice: int) -> str:
+    if indice < 0 or indice > 9:
+        raise HTTPException(400, "Câmera inválida.")
+    return ESTADO["banco"].camera(CFG["dispositivo_id"], indice, "Câmera integrada" if indice == 0 else f"Câmera {indice}")
+
+
+class ZonaIn(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+    tipo: str
+    nome: str = Field(min_length=1, max_length=40)
+    cor: str | None = Field(None, max_length=9)
+    pontos: list[list[float]]
+    lado_dentro: int = 1
+    ativa: bool = True
+
+
+class ZonasIn(BaseModel):
+    zonas: list[ZonaIn] = Field(max_length=30)
+
+
+@app.get("/api/zonas")
+def ler_zonas(camera: int = 0, _: str = Depends(autorizado)):
+    return {"camera": camera, "zonas": ESTADO["banco"].zonas(_camera_id(camera))}
+
+
+@app.put("/api/zonas")
+def gravar_zonas(dados: ZonasIn, camera: int = 0, _: str = Depends(autorizado)):
+    vistos = set()
+    for z in dados.zonas:
+        if z.tipo not in TIPOS:
+            raise HTTPException(400, f"Tipo de zona inválido: {z.tipo}")
+        if z.id in vistos:
+            raise HTTPException(400, "Zona repetida.")
+        vistos.add(z.id)
+        precisa = 2 if z.tipo == "porta" else 3
+        if len(z.pontos) < precisa or len(z.pontos) > (2 if z.tipo == "porta" else 40):
+            raise HTTPException(400, f"“{z.nome}”: {'a porta é uma linha de 2 pontos' if z.tipo == 'porta' else 'a área precisa de 3 a 40 pontos'}.")
+        if any(len(p) != 2 or not (0 <= p[0] <= 1 and 0 <= p[1] <= 1) for p in z.pontos):
+            raise HTTPException(400, f"“{z.nome}”: ponto fora da imagem.")
+        if z.lado_dentro not in (1, -1):
+            raise HTTPException(400, "Lado de dentro inválido.")
+    lista = [z.model_dump() for z in dados.zonas]
+    cid = _camera_id(camera)
+    ESTADO["banco"].salvar_zonas(cid, lista)
+    p = pipe()
+    if p.camera_id == cid:
+        p.aplicar_zonas(lista)  # vale na hora, sem reiniciar
+    return {"ok": True, "zonas": ESTADO["banco"].zonas(cid)}
+
+
+@app.get("/api/quadro")
+def quadro(_: str = Depends(autorizado)):
+    """Foto atual da câmera, só para desenhar as zonas. Fica só na memória do navegador."""
+    pac = pipe().pacote()
+    if not pac:
+        raise HTTPException(409, "Inicie a câmera na aba Ao vivo para desenhar as zonas em cima da imagem.")
+    return Response(pac.jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+# ---- atendentes -----------------------------------------------------------------------
+class ConfigAtendentes(BaseModel):
+    uniforme_cores: list[str] = Field(default_factory=list, max_length=4)
+    balcao_min_s: int = Field(20, ge=5, le=600)
+
+
+@app.get("/api/config/atendentes")
+def ler_atendentes(_: str = Depends(autorizado)):
+    return {"uniforme_cores": CFG.get("uniforme_cores", []), "balcao_min_s": CFG.get("balcao_min_s", 20),
+            "cores_disponiveis": sorted(CORES_VALIDAS)}
+
+
+@app.put("/api/config/atendentes")
+def gravar_atendentes(c: ConfigAtendentes, _: str = Depends(autorizado)):
+    if any(x not in CORES_VALIDAS for x in c.uniforme_cores):
+        raise HTTPException(400, "Cor inválida.")
+    CFG["uniforme_cores"], CFG["balcao_min_s"] = c.uniforme_cores, c.balcao_min_s
+    salvar(CFG)
+    pipe().aplicar_config_atendentes()
+    return ler_atendentes(_)
+
+
+class PedidoTipo(BaseModel):
+    tipo: str | None = None   # "atendente" | "cliente" | None (volta pro automático)
+
+
+@app.post("/api/pessoas/{cliente}/tipo")
+def marcar_pessoa(cliente: int, p: PedidoTipo, _: str = Depends(autorizado)):
+    if p.tipo not in (None, "atendente", "cliente"):
+        raise HTTPException(400, "Tipo inválido.")
+    if not pipe().analise.marcar(cliente, p.tipo):
+        raise HTTPException(404, "Essa pessoa não está mais na imagem.")
+    return {"ok": True, **pipe().analise.estado_pessoa(cliente)}
+
+
+# ---- visitas e visão geral ---------------------------------------------------------------
+def _dia(dia: str | None) -> tuple[float, float]:
+    try:
+        base = time.mktime(time.strptime(dia, "%Y-%m-%d")) if dia else time.mktime(time.strptime(time.strftime("%Y-%m-%d"), "%Y-%m-%d"))
+    except ValueError:
+        raise HTTPException(400, "Data inválida (use AAAA-MM-DD).")
+    return base, base + 86400 - 0.001
+
+
+@app.get("/api/visitas")
+def visitas(dia: str | None = None, status: str | None = None, atendentes: bool = False, _: str = Depends(autorizado)):
+    if status not in (None, "concluida", "em_andamento", "inconclusiva"):
+        raise HTTPException(400, "Status inválido.")
+    a, b = _dia(dia)
+    return {"visitas": ESTADO["banco"].visitas(a, b, status, incluir_atendentes=atendentes)}
+
+
+@app.get("/api/visitas/{vid}")
+def visita(vid: int, _: str = Depends(autorizado)):
+    v = ESTADO["banco"].visita(vid)
+    if not v:
+        raise HTTPException(404, "Visita não encontrada.")
+    return v
+
+
+@app.get("/api/visao-geral")
+def visao_geral(dia: str | None = None, _: str = Depends(autorizado)):
+    a, b = _dia(dia)
+    todas = ESTADO["banco"].visitas(a, b, limite=100000)
+    concl = [v for v in todas if v["status"] == "concluida"]
+    perm = [v["permanencia_s"] for v in concl if v["permanencia_s"] is not None]
+
+    def media(xs):
+        return round(sum(xs) / len(xs), 1) if xs else None
+
+    por_hora = [{"hora": h, "entradas": 0, "saidas": 0} for h in range(24)]
+    for v in todas:
+        if v["entrada"] and a <= v["entrada"] <= b:
+            por_hora[time.localtime(v["entrada"]).tm_hour]["entradas"] += 1
+        if v["saida"] and a <= v["saida"] <= b:
+            por_hora[time.localtime(v["saida"]).tm_hour]["saidas"] += 1
+    p = pipe()
+    return {
+        "dia": time.strftime("%Y-%m-%d", time.localtime(a)),
+        "ao_vivo": p.analise.contadores() if p.estado != "parado" else None,
+        "entradas": sum(1 for v in todas if v["entrada"]),
+        "saidas": sum(1 for v in todas if v["saida"]),
+        "visitas_concluidas": len(concl),
+        "visitas_em_andamento": sum(1 for v in todas if v["status"] == "em_andamento"),
+        "visitas_inconclusivas": sum(1 for v in todas if v["status"] == "inconclusiva"),
+        "passaram_caixa": sum(1 for v in todas if v["passou_caixa"]),
+        "permanencia_media_s": media(perm),
+        "permanencia_mediana_s": round(statistics.median(perm), 1) if perm else None,
+        "permanencia_maior_s": max(perm) if perm else None,
+        "caixa_medio_s": media([v["t_caixa"] for v in concl if v["passou_caixa"] and v["t_caixa"] > 0]),
+        "atendimento_medio_s": media([v["t_atendimento"] for v in concl if v["passou_atendimento"] and v["t_atendimento"] > 0]),
+        "fila_medio_s": media([v["t_fila"] for v in concl if v["passou_fila"] and v["t_fila"] > 0]),
+        "por_hora": por_hora,
+        "zonas_configuradas": len(ESTADO["banco"].zonas(p.camera_id)) if p.camera_id else None,
+    }
+
+
 # ---- vídeo ao vivo -------------------------------------------------------------------
 @app.websocket("/ws/ao-vivo")
 async def ao_vivo(ws: WebSocket):
@@ -261,7 +423,7 @@ async def ao_vivo(ws: WebSocket):
                 await asyncio.sleep(0.5)
                 continue
             await asyncio.sleep(intervalo)
-    except (WebSocketDisconnect, RuntimeError):
+    except Exception:  # painel fechou a aba / recarregou: normal, sem erro no terminal
         pass
     finally:
         ESTADO["ws"] -= 1

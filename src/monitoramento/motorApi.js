@@ -39,6 +39,29 @@ export async function chamar(caminho, { metodo = "GET", corpo } = {}) {
   return dados;
 }
 
+// imagem (foto da câmera para o editor de zonas) — fica só na memória do navegador
+export async function chamarImagem(caminho) {
+  const token = tokenAtual();
+  let res;
+  try {
+    res = await fetch(`${MOTOR_URL}${caminho}`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: "no-store" });
+  } catch {
+    throw new MotorDesligado("Motor de IA desligado ou inacessível.");
+  }
+  if (res.status === 401) { guardarToken(null); throw new Bloqueado("Módulo bloqueado."); }
+  if (!res.ok) {
+    let d = null;
+    try { d = await res.json(); } catch { /* */ }
+    throw new Error(d?.detail || `Erro ${res.status}`);
+  }
+  return res.blob();
+}
+
+const q = (o) => {
+  const p = Object.entries(o).filter(([, v]) => v != null && v !== "");
+  return p.length ? `?${p.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&")}` : "";
+};
+
 export const api = {
   saude: () => chamar("/api/saude"),
   desbloquear: (senha) => chamar("/api/auth/desbloquear", { metodo: "POST", corpo: { senha } }),
@@ -52,6 +75,15 @@ export const api = {
   status: () => chamar("/api/status"),
   eventos: () => chamar("/api/eventos"),
   diagnostico: () => chamar("/api/diagnostico"),
+  zonas: (camera) => chamar(`/api/zonas${q({ camera })}`),
+  salvarZonas: (camera, zonas) => chamar(`/api/zonas${q({ camera })}`, { metodo: "PUT", corpo: { zonas } }),
+  quadro: () => chamarImagem("/api/quadro"),
+  atendentes: () => chamar("/api/config/atendentes"),
+  salvarAtendentes: (c) => chamar("/api/config/atendentes", { metodo: "PUT", corpo: c }),
+  marcarPessoa: (cliente, tipo) => chamar(`/api/pessoas/${cliente}/tipo`, { metodo: "POST", corpo: { tipo } }),
+  visaoGeral: (dia) => chamar(`/api/visao-geral${q({ dia })}`),
+  visitas: (dia, status) => chamar(`/api/visitas${q({ dia, status })}`),
+  visita: (id) => chamar(`/api/visitas/${id}`),
 };
 
 export const wsUrl = () => MOTOR_URL.replace(/^http/, "ws") + "/ws/ao-vivo";

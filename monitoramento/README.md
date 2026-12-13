@@ -1,4 +1,4 @@
-# Monitoramento Inteligente — Beta (Etapas 1 a 3)
+# Monitoramento Inteligente — Beta (Etapas 1 a 6)
 
 Módulo experimental do sistema de solicitação da Hiperafarma. Nesta fase:
 
@@ -6,7 +6,12 @@ Módulo experimental do sistema de solicitação da Hiperafarma. Nesta fase:
 - **Câmera real**: a webcam do notebook aparece ao vivo no painel.
 - **IA de pessoas**: cada pessoa recebe um número temporário (Cliente #001, #002…), seguido enquanto anda, vira ou fica escondida por alguns segundos.
 
-Ainda **não** tem (próximas etapas): zonas e linhas, entradas e saídas, tempo de permanência, caixa, sacolas, conversão, visão geral e histórico de visitas.
+- **Zonas**: você desenha na imagem a **porta** (linha), o **caixa**, o **atendimento**, a **fila**, o **balcão** e áreas para **ignorar**.
+- **Entradas e saídas** só quando a pessoa atravessa a linha da porta; **tempo na loja**, **passou no caixa** e tempos no caixa/atendimento/fila.
+- **Atendentes fora da conta**: cor do uniforme **ou** tempo atrás do balcão (e correção na mão).
+- **Visão geral** do dia e **Histórico de visitas** com linha do tempo.
+
+Ainda **não** tem (próxima etapa): sacolas/objetos e estimativa de conversão (venda).
 
 ---
 
@@ -64,7 +69,23 @@ Ainda **não** tem (próximas etapas): zonas e linhas, entradas e saídas, tempo
 - **Caixas, Números, Roupas, Trilhas**: liga e desliga cada marcação.
 - **Pausar IA**: a câmera continua, a IA para (economiza processador).
 - **Encerrar**: solta a câmera.
+- **Contadores** em cima do vídeo: entradas, saídas, na loja, no caixa, passaram no caixa, atendentes.
+- **É atendente / É cliente** (lista ao lado): corrige na hora se a IA errou.
 - **Diagnóstico**: FPS, tempo da IA, CPU, memória, contadores do rastreamento, erros e o registro dos últimos eventos.
+
+### Marcar as zonas (aba Zonas — faça uma vez por câmera)
+
+Com a câmera ligada no Ao vivo, abra **Zonas** (a foto da câmera aparece de fundo):
+
+1. **Porta** → clique nos **dois batentes, no chão**, um pouco para dentro da loja. A **seta** mostra o lado de dentro; se estiver ao contrário, clique em **inverter** na lista.
+2. **Caixa** → clique nos cantos do chão em frente ao caixa (onde o cliente fica pagando). Feche clicando no 1º ponto ou **Enter**.
+3. **Balcão (atendentes)** → a área **atrás** do balcão, onde só funcionário fica.
+4. Opcional: **Atendimento**, **Fila**, **Ignorar** (TV, cartaz com gente, vidro da rua, espelho).
+5. **Salvar zonas** — vale na hora, sem reiniciar.
+
+Dicas: a IA usa o **pé** da pessoa (base da caixa), então marque o **chão**. Arraste pontos para ajustar, arraste a zona para mover, clique nos pontinhos do meio das bordas para criar um canto, dois cliques rápidos num canto apagam.
+
+**Atendentes** (mesma aba, à direita): escolha a cor da camisa do uniforme (opcional) e quantos segundos atrás do balcão bastam (padrão 20 s). Atendente não abre visita e não entra em nenhum número.
 
 Trocar a senha: `monitoramento\trocar-senha.bat` (derruba quem estiver com o módulo aberto).
 
@@ -75,15 +96,30 @@ Trocar a senha: `monitoramento\trocar-senha.bat` (derruba quem estiver com o mó
 - **Número só para quem é de verdade**: precisa aparecer em 3 quadros seguidos para ganhar número (evita "fantasmas").
 - **Sumiu e voltou**: fica "perdida" por até 8 s. Se reaparece em lugar plausível com roupa parecida, recupera o mesmo número.
 - **Na dúvida, não chuta**: se a roupa bate com mais de uma pessoa perdida (ex.: duas camisas iguais), registra **inconclusivo** e dá um número novo.
-- "Sumiu da imagem" **não** quer dizer "saiu da loja" — isso só vai existir com as linhas virtuais (etapa 5).
+- "Sumiu da imagem" **não** quer dizer "saiu da loja": saída só conta atravessando a linha da porta.
+
+### Visitas (regras, sem chute)
+
+| Situação | Como fica |
+|---|---|
+| Atravessou a porta pra dentro e depois pra fora | **Concluída** (tempo na loja = saída − entrada) |
+| Entrou e ainda está lá | **Em andamento** |
+| Entrou e o rastreamento se perdeu antes da porta | **Inconclusiva** — "rastreamento perdido antes da saída" |
+| Saiu pela porta sem entrada registrada (ex.: ganhou número novo lá dentro) | Conta a **saída**, visita **inconclusiva** |
+| Encerrou o monitoramento com gente dentro | **Inconclusiva** — nada é inventado |
+| Ficou balançando em cima da linha | Não conta (margem de tolerância + 3 s entre travessias iguais) |
+| Encostou na borda do caixa | Só conta depois de 0,6 s dentro; sai depois de 1 s fora |
+
+Permanência média/mediana usa **só visitas concluídas**. Tempos de caixa/atendimento/fila somam todas as passagens da visita.
 
 ## Testes
 
-`monitoramento\rodar-testes.bat` roda 19 testes automáticos:
+`monitoramento\rodar-testes.bat` roda 31 testes automáticos:
 
 - **Rastreamento**: pessoa andando ganha um número só; duas pessoas se cruzando mantêm os números; escondida por 2 s recupera; virar de costas mantém; duas roupas iguais viram inconclusivo; ruído de 1 quadro é descartado; quem sai é encerrado.
 - **Segurança**: hash, trava por tentativas (inclusive depois de reiniciar), bloqueio por inatividade, troca de senha derruba sessões.
-- **API**: tudo nega sem senha, origem estranha bloqueada, WebSocket exige senha, módulo desativado.
+- **API**: tudo nega sem senha, origem estranha bloqueada, WebSocket exige senha, módulo desativado, zonas validadas (ponto fora da imagem, porta sem 2 pontos, tipo inválido), regra de atendentes, datas.
+- **Zonas e visitas**: visita completa com caixa (tempos certos), balançar na linha não conta, borda do caixa não pisca, sumiu = inconclusiva, saída sem entrada = inconclusiva, atendente pelo balcão e pelo uniforme fora da conta, correção manual.
 
 Para comparar mudanças no rastreador com um vídeo seu gravado:
 `.venv\Scripts\python -m testes.testar_video seu_video.mp4 --saida anotado.mp4`
@@ -102,6 +138,11 @@ Para comparar mudanças no rastreador com um vídeo seu gravado:
 | Fechar o motor com o site aberto | Aba mostra "motor desligado"; pedidos funcionando normal |
 | Errar a senha 5 vezes | Trava por 1 min |
 | Ficar 15 min sem mexer | Módulo bloqueia e pede a senha de novo |
+| Marcar uma "porta" no meio da imagem e atravessar | +1 entrada; voltar = +1 saída; visita concluída no Histórico |
+| Ficar em cima da linha mexendo o corpo | Não conta nada |
+| Entrar, sair da imagem sem cruzar a linha | Visita inconclusiva (depois de 8 s) |
+| Marcar um "balcão" e ficar lá 20 s | Vira **Atendente** (caixa tracejada cinza) |
+| Clicar em **É cliente** num atendente | Volta a ser cliente na hora |
 
 ## Licenças (pensando em vender)
 
@@ -129,11 +170,13 @@ monitoramento/
     detector.py          YOLOX via ONNX Runtime
     aparencia.py         cor de camisa/calça (sem rosto)
     rastreador.py        números temporários, recuperação, inconclusivos
-    pipeline.py          liga câmera → IA → painel
-    banco.py             SQLite local (unidade, dispositivo, câmera, sessões, eventos)
+    zonas.py             porta (linha) e áreas, com tolerância de borda
+    analise.py           visitas, atendentes, tempos e contadores
+    pipeline.py          liga câmera → IA → zonas/visitas → painel
+    banco.py             SQLite local (unidade, dispositivo, câmera, sessões, eventos, zonas, visitas)
   dados/                 (criada sozinha, fora do git) config, hash da senha, banco
   modelos/               (baixados sozinhos, fora do git)
-src/monitoramento/       telas do painel (Ao vivo, Diagnóstico, desbloqueio)
+src/monitoramento/       telas do painel (Visão geral, Ao vivo, Zonas, Histórico, Diagnóstico, desbloqueio)
 ```
 
 ## Preparado para depois
@@ -145,8 +188,6 @@ src/monitoramento/       telas do painel (Ao vivo, Diagnóstico, desbloqueio)
 
 ## Próximas etapas
 
-4. Editor de zonas e linhas sobre a imagem (coordenadas normalizadas)
-5. Entradas/saídas pelas linhas + tempo de permanência
-6. Caixa, atendimento e fila
-7. Sacolas/objetos (testar o que o modelo genérico consegue; depois treinar modelo próprio)
-8. Visão geral, histórico de visitas com linha do tempo e conversão estimada
+4–6. ~~Zonas, entradas/saídas, permanência, caixa, atendimento, fila, atendentes, visão geral, histórico~~ (feito)
+7. Sacolas/objetos: entrou com algo? pegou sacola no caixa? saiu com produto? → **compra provável** (sempre como estimativa, com "inconclusivo" quando não der pra ver). Testar o que o modelo genérico consegue; provavelmente treinar um modelo próprio de sacola com imagens da loja.
+8. Conversão estimada (visitas com compra provável ÷ visitas concluídas)

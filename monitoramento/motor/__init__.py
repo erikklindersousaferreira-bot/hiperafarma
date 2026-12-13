@@ -1,3 +1,3 @@
 """Motor de IA do Monitoramento Inteligente (Hiperafarma) — roda só no computador local."""
 
-VERSAO = "0.1.0-beta"
+VERSAO = "0.2.0-beta"
