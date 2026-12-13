@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback, useRef, createContext, useContext } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef, createContext, useContext, lazy, Suspense, Component } from "react";
 import { ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, LabelList } from "recharts";
 
 // =============================================
@@ -50,6 +50,33 @@ const sbAll = async (path, pageSize = 1000) => {
   }
   return todas;
 };
+
+// =============================================
+// MONITORAMENTO INTELIGENTE (Beta) — módulo isolado
+// Só existe quando VITE_MONITORAMENTO=1 (arquivo .env.local do notebook). Na Vercel a variável
+// não existe, então o módulo nem entra no site publicado. Mesmo ligado, só aparece pros
+// usuários de VITE_MONITORAMENTO_USUARIOS (padrão: admin) e o motor ainda pede a senha própria.
+// =============================================
+const MONITORAMENTO_LIGADO = import.meta.env.VITE_MONITORAMENTO === "1";
+const MONITORAMENTO_USUARIOS = (import.meta.env.VITE_MONITORAMENTO_USUARIOS || "admin").split(",").map(u => u.trim()).filter(Boolean);
+const podeVerMonitoramento = (u) => MONITORAMENTO_LIGADO && !!u?.isDono && MONITORAMENTO_USUARIOS.includes(u.usuario);
+const MonitoramentoModulo = MONITORAMENTO_LIGADO ? lazy(() => import("./monitoramento/MonitoramentoModulo.jsx")) : null;
+
+// Erro dentro do módulo não derruba o resto do sistema
+class IsolarModulo extends Component {
+  constructor(props) { super(props); this.state = { erro: null }; }
+  static getDerivedStateFromError(erro) { return { erro }; }
+  render() {
+    if (this.state.erro) return (
+      <div style={{ background: "#fff", border: "1px solid #E8ECF4", borderRadius: 12, padding: 24, maxWidth: 560 }}>
+        <p style={{ margin: 0, fontWeight: 700 }}>O Monitoramento Inteligente teve um erro.</p>
+        <p style={{ margin: "6px 0 14px", color: "#6B7A99", fontSize: 14 }}>O restante do sistema continua funcionando normalmente.</p>
+        <button onClick={() => this.setState({ erro: null })} style={{ padding: "8px 14px", borderRadius: 8, border: "1px solid #D1D9E6", background: "#fff", cursor: "pointer", fontFamily: "inherit" }}>Tentar de novo</button>
+      </div>
+    );
+    return this.props.children;
+  }
+}
 
 // =============================================
 // CORES E ESTILOS
@@ -198,6 +225,7 @@ const Icon = ({ name, size = 20, color = "currentColor" }) => {
     check: <><polyline points="20,6 9,17 4,12"/></>,
     alerta: <><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></>,
     pdf: <><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/><path d="M9 13h6M9 17h3"/></>,
+    camera: <><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></>,
     filtro: <><polygon points="22,3 2,3 10,12.46 10,19 14,21 14,12.46 22,3"/></>,
     lupa: <><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></>,
     msg: <><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></>,
@@ -827,6 +855,7 @@ const Sidebar = ({ ativo, setAtivo, isDono, farmacia, onSair, isOpen, onClose, a
     { id: "laboratorios", label: "Laboratórios", icon: "laboratorio" },
     { id: "graficos", label: "Relatórios", icon: "grafico" },
     { id: "previsao", label: "Previsão", icon: "previsao" },
+    ...(podeVerMonitoramento(farmacia) ? [{ id: "monitoramento", label: "Monitoramento Inteligente", icon: "camera", beta: true }] : []),
   ];
   const menuFarmacia = [
     { id: "meus-pedidos", label: "Meus Pedidos", icon: "pedidos" },
@@ -872,6 +901,11 @@ const Sidebar = ({ ativo, setAtivo, isDono, farmacia, onSair, isOpen, onClose, a
             }}>
               <Icon name={item.icon} size={18} color={ativo === item.id ? C.azul : "rgba(255,255,255,0.7)"} />
               {item.label}
+              {item.beta && (
+                <span style={{ marginLeft: "auto", border: "1px solid rgba(255,255,255,0.35)", color: ativo === item.id ? C.azul : "rgba(255,255,255,0.8)", borderColor: ativo === item.id ? C.azul : "rgba(255,255,255,0.35)", borderRadius: 6, padding: "0 6px", fontSize: 10, fontWeight: 700 }}>
+                  Beta
+                </span>
+              )}
               {!!item.badge && (
                 <span style={{ marginLeft: "auto", background: ativo === item.id ? C.vermelho : C.amarelo, color: C.branco, borderRadius: 20, padding: "1px 8px", fontSize: 11, fontWeight: 800 }}>
                   {item.badge}
@@ -4151,6 +4185,15 @@ export default function App() {
         case "produtos": return <GerenciarProdutos laboratorios={laboratorios} />;
         case "previsao": return <Previsao isDono={true} farmacias={farmacias} laboratorios={laboratorios} />;
         case "graficos": return <Relatorios farmacias={farmacias} laboratorios={laboratorios} />;
+        case "monitoramento":
+          if (!podeVerMonitoramento(usuario) || !MonitoramentoModulo) return null;
+          return (
+            <IsolarModulo>
+              <Suspense fallback={<p style={{ color: C.cinzaT }}>Carregando o Monitoramento…</p>}>
+                <MonitoramentoModulo />
+              </Suspense>
+            </IsolarModulo>
+          );
         default: return null;
       }
     } else {

@@ -1,0 +1,10 @@
+# Todas com licença que permite uso comercial (Apache-2.0 / MIT / BSD)
+fastapi>=0.115            # MIT
+uvicorn[standard]>=0.34   # BSD
+opencv-python>=4.10       # Apache-2.0
+onnxruntime>=1.20         # MIT
+numpy>=1.26,<3            # BSD
+scipy>=1.14               # BSD
+psutil>=6.1               # BSD
+pytest>=8.3               # MIT (só testes)
+httpx>=0.28               # BSD (só testes)

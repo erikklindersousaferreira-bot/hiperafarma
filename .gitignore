@@ -3,3 +3,12 @@ dist/
 supabase/.temp/
 
 Claude outputs/
+
+# Monitoramento Inteligente (motor local)
+.env.local
+monitoramento/.venv/
+monitoramento/dados/
+monitoramento/modelos/*.onnx
+monitoramento/modelos/*.parcial
+__pycache__/
+.pytest_cache/
