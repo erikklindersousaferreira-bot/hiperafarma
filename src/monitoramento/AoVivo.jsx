@@ -5,6 +5,7 @@ import { api, Bloqueado, tokenAtual, wsUrl } from "./motorApi";
 import { K, CORES_ROUPA, botao, corCliente, fonteMono, fmtSeg, num, rotulo } from "./estilo";
 import Icone from "./Icone";
 import { setaPorta } from "./Zonas";
+import CameraRede from "./CameraRede";
 
 const CAMADAS = [
   { id: "zonas", label: "Zonas" },
@@ -35,7 +36,9 @@ export default function AoVivo({ onBloqueado }) {
   const meta = useRef(null);
   const ultimaImagem = useRef(null);
   const [cameras, setCameras] = useState([]);
-  const [camera, setCamera] = useState(0);
+  const [camera, setCamera] = useState("0");
+  const [marcas, setMarcas] = useState({});
+  const [editando, setEditando] = useState(null);       // null | {} (nova) | câmera de rede
   const [status, setStatus] = useState(null);
   const [quadro, setQuadro] = useState(null);           // meta do último quadro (para a lateral)
   const [eventos, setEventos] = useState([]);
@@ -57,9 +60,10 @@ export default function AoVivo({ onBloqueado }) {
     try {
       const [c, s] = await Promise.all([api.cameras(), api.status()]);
       setCameras(c.cameras);
+      setMarcas(c.marcas || {});
       setStatus(s);
-      if (s.camera != null) setCamera(s.camera);
-      else if (c.cameras[0]) setCamera(c.cameras[0].indice);
+      if (s.camera != null) setCamera(String(s.camera));
+      else setCamera((atual) => (c.cameras.some((x) => x.chave === atual) ? atual : c.cameras[0]?.chave ?? "0"));
     } catch (e) { tratar(e); }
   }, [tratar]);
   useEffect(() => { recarregar(); }, [recarregar]);
@@ -185,11 +189,30 @@ export default function AoVivo({ onBloqueado }) {
       <section style={{ minWidth: 0 }}>
         {/* Barra de controle */}
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
-          <select value={camera} onChange={(e) => setCamera(Number(e.target.value))} disabled={estado !== "parado"} aria-label="Câmera"
-            style={{ height: 34, borderRadius: 8, border: `1px solid ${K.linhaForte}`, padding: "0 10px", fontFamily: "inherit", fontSize: 13, background: K.branco, minWidth: 190 }}>
-            {cameras.length === 0 ? <option value={0}>Nenhuma câmera encontrada</option> : null}
-            {cameras.map((c) => <option key={c.indice} value={c.indice}>{c.nome} · {c.resolucao}</option>)}
+          <select value={camera} onChange={(e) => setCamera(e.target.value)} disabled={estado !== "parado"} aria-label="Câmera"
+            style={{ height: 34, borderRadius: 8, border: `1px solid ${K.linhaForte}`, padding: "0 10px", fontFamily: "inherit", fontSize: 13, background: K.branco, minWidth: 190, maxWidth: 280 }}>
+            {cameras.length === 0 ? <option value="0">Nenhuma câmera encontrada</option> : null}
+            {cameras.filter((c) => !c.rede).length ? (
+              <optgroup label="Neste computador">
+                {cameras.filter((c) => !c.rede).map((c) => <option key={c.chave} value={c.chave}>{c.nome} · {c.resolucao}</option>)}
+              </optgroup>
+            ) : null}
+            {cameras.some((c) => c.rede) ? (
+              <optgroup label="Câmeras de segurança (rede)">
+                {cameras.filter((c) => c.rede).map((c) => <option key={c.chave} value={c.chave}>{c.nome} · {c.ip}</option>)}
+              </optgroup>
+            ) : null}
           </select>
+          {estado === "parado" ? (
+            <>
+              {cameras.find((c) => c.chave === camera)?.rede ? (
+                <button type="button" onClick={() => setEditando(cameras.find((c) => c.chave === camera))} style={botao()} title="Editar câmera de rede">Editar</button>
+              ) : null}
+              <button type="button" onClick={() => setEditando({})} style={botao()} title="Ligar uma câmera de segurança (Yoosee, NVR, câmera IP)">
+                <Icone nome="camera" tamanho={13} /> + Câmera de segurança
+              </button>
+            </>
+          ) : null}
           {estado === "parado" ? (
             <button type="button" disabled={ocupado || cameras.length === 0} onClick={() => acao(() => api.iniciar(camera))} style={botao("primario", ocupado || cameras.length === 0)}>
               <Icone nome="play" tamanho={13} /> Iniciar
@@ -225,6 +248,16 @@ export default function AoVivo({ onBloqueado }) {
             )) : null}
           </div>
         </div>
+
+        {editando ? (
+          <CameraRede
+            camera={editando.id ? editando : null}
+            marcas={marcas}
+            onFechar={() => setEditando(null)}
+            onSalvo={async (c) => { setEditando(null); await recarregar(); if (c?.chave) setCamera(c.chave); }}
+            onBloqueado={onBloqueado}
+          />
+        ) : null}
 
         {/* Contadores */}
         {quadro?.contadores ? (

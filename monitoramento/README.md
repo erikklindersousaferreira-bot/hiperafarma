@@ -73,6 +73,15 @@ Ainda **não** tem (próxima etapa): sacolas/objetos e estimativa de conversão 
 - **É atendente / É cliente** (lista ao lado): corrige na hora se a IA errou.
 - **Diagnóstico**: FPS, tempo da IA, CPU, memória, contadores do rastreamento, erros e o registro dos últimos eventos.
 
+### Câmera de segurança (Yoosee, NVR/DVR, câmera IP)
+
+No **Ao vivo** → **+ Câmera de segurança**: escolha a marca, digite o IP (ou **Procurar câmeras na rede**), usuário e senha da câmera → **Testar conexão** → **Salvar**. Ela aparece na lista de câmeras; cada câmera tem as próprias zonas.
+
+- A câmera precisa estar na **mesma rede** (Wi-Fi/roteador) do notebook. Só são aceitos IPs da rede local.
+- A senha da câmera fica só em `monitoramento\dados\cameras_rede.json` neste computador (fora do git) e nunca é mostrada no painel.
+- Se ficar lento, troque a **Qualidade** para **Leve**.
+- Para contar entradas direito, a câmera tem que ver a porta **de cima**, mostrando o chão por onde a pessoa passa.
+
 ### Marcar as zonas (aba Zonas — faça uma vez por câmera)
 
 Com a câmera ligada no Ao vivo, abra **Zonas** (a foto da câmera aparece de fundo):
@@ -114,7 +123,7 @@ Permanência média/mediana usa **só visitas concluídas**. Tempos de caixa/ate
 
 ## Testes
 
-`monitoramento\rodar-testes.bat` roda 31 testes automáticos:
+`monitoramento\rodar-testes.bat` roda 33 testes automáticos:
 
 - **Rastreamento**: pessoa andando ganha um número só; duas pessoas se cruzando mantêm os números; escondida por 2 s recupera; virar de costas mantém; duas roupas iguais viram inconclusivo; ruído de 1 quadro é descartado; quem sai é encerrado.
 - **Segurança**: hash, trava por tentativas (inclusive depois de reiniciar), bloqueio por inatividade, troca de senha derruba sessões.
@@ -166,7 +175,8 @@ monitoramento/
   motor/
     app.py               API local + vídeo ao vivo (WebSocket)
     seguranca.py         senha (hash), travas, sessões
-    camera.py            webcam com reconexão (pronto pra RTSP no futuro)
+    camera.py            webcam ou câmera de rede, com reconexão
+    cameras_rede.py      cadastro de câmeras de segurança (RTSP), teste e busca na rede
     detector.py          YOLOX via ONNX Runtime
     aparencia.py         cor de camisa/calça (sem rosto)
     rastreador.py        números temporários, recuperação, inconclusivos

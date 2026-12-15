@@ -11,7 +11,7 @@ const novoId = () => `z${Date.now().toString(36)}${Math.random().toString(36).sl
 
 export default function Zonas({ onBloqueado }) {
   const palco = useRef(null);
-  const [camera, setCamera] = useState(0);
+  const [camera, setCamera] = useState("0");
   const [zonas, setZonas] = useState([]);
   const [salvas, setSalvas] = useState("[]");
   const [sel, setSel] = useState(null);
@@ -47,7 +47,7 @@ export default function Zonas({ onBloqueado }) {
     (async () => {
       try {
         const s = await api.status();
-        const cam = s.camera ?? 0;
+        const cam = s.camera ?? "0";
         setCamera(cam);
         const r = await api.zonas(cam);
         setZonas(r.zonas);

@@ -118,3 +118,34 @@ def test_config_atendentes_e_visao_geral(cliente):
     assert v["entradas"] == 0 and len(v["por_hora"]) == 24
     assert c.get("/api/visitas?dia=2026-13-40", headers=h).status_code == 400
     assert c.get("/api/visitas", headers=h).json()["visitas"] == []
+
+
+def test_camera_de_rede_cadastro_sem_vazar_senha(cliente):
+    c, _ = cliente
+    h = _entrar(c)
+    base = {"nome": "Porta", "marca": "yoosee", "ip": "192.168.0.50", "usuario": "admin", "senha": "Segredo123"}
+    assert c.post("/api/cameras/rede", json={**base, "ip": "8.8.8.8"}, headers=h).status_code == 400   # fora da loja
+    assert c.post("/api/cameras/rede", json={**base, "marca": "nada"}, headers=h).status_code == 400
+    r = c.post("/api/cameras/rede", json=base, headers=h)
+    assert r.status_code == 200, r.text
+    cam = r.json()
+    assert "Segredo123" not in r.text and cam["endereco"] == "rtsp://admin:•••@192.168.0.50:554/onvif1"
+    lista = c.get("/api/cameras", headers=h)
+    assert "Segredo123" not in lista.text and any(x["id"] == cam["id"] for x in lista.json()["cameras"])
+    # zonas por câmera de rede
+    z = [{"id": "p", "tipo": "porta", "nome": "Porta", "pontos": [[0.1, 0.5], [0.9, 0.5]]}]
+    assert c.put(f"/api/zonas?camera={cam['id']}", json={"zonas": z}, headers=h).status_code == 200
+    assert c.get("/api/zonas?camera=rede-naoexiste", headers=h).status_code == 400
+    # testar endereço que não responde: mensagem simples, sem travar
+    t = c.post("/api/cameras/rede/testar", json={**base, "ip": "10.255.255.1"}, headers=h).json()
+    assert t["ok"] is False and "IP" in t["erro"]
+    assert c.delete(f"/api/cameras/rede/{cam['id']}", headers=h).status_code == 200
+    assert c.delete(f"/api/cameras/rede/{cam['id']}", headers=h).status_code == 404
+
+
+def test_url_por_marca():
+    from motor.cameras_rede import montar_url
+    b = {"ip": "192.168.1.10", "porta": 554, "usuario": "admin", "senha": "a@b c", "canal": 3, "fluxo": "leve"}
+    assert montar_url({**b, "marca": "intelbras"}) == "rtsp://admin:a%40b%20c@192.168.1.10:554/cam/realmonitor?channel=3&subtype=1"
+    assert montar_url({**b, "marca": "hikvision", "fluxo": "principal"}).endswith("/Streaming/Channels/301")
+    assert montar_url({**b, "marca": "outro", "caminho": "live/ch0"}).endswith(":554/live/ch0")

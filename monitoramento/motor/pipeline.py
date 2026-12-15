@@ -83,15 +83,17 @@ class Pipeline:
         self.analise.cfg.update({"uniforme_cores": self.cfg.get("uniforme_cores", []), "balcao_min_s": self.cfg.get("balcao_min_s", 20)})
 
     # ---- controle -------------------------------------------------------------
-    def iniciar(self, indice: int) -> None:
-        if self.estado != "parado" and self.camera_atual == indice:
+    def iniciar(self, chave: str, fonte, nome: str) -> None:
+        """chave: "0".."9" (webcam) ou "rede-xxxx"; fonte: índice da webcam ou URL rtsp://"""
+        if self.estado != "parado" and self.camera_atual == chave:
             self.estado = "rodando"
             return
         self.encerrar()
-        self.captura = Captura(indice, self.cfg["camera_largura"], self.cfg["camera_altura"])
+        self.captura = Captura(fonte, self.cfg["camera_largura"], self.cfg["camera_altura"])
         self.captura.iniciar()
-        self.camera_atual = indice
-        cam_id = self.banco.camera(self.cfg["dispositivo_id"], indice, "Câmera integrada" if indice == 0 else f"Câmera {indice}")
+        self.camera_atual = chave
+        self.camera_nome = nome
+        cam_id = self.banco.camera(self.cfg["dispositivo_id"], chave, nome)
         self.camera_id = cam_id
         self.sessao_id = self.banco.abrir_sessao(cam_id, self.detector.nome_modelo)
         self.rastreador = Rastreador()
@@ -128,6 +130,7 @@ class Pipeline:
             self.sessao_id = None
         self.estado = "parado"
         self.camera_atual = None
+        self.camera_nome = None
         with self._trava:
             self._pacote = None
 
@@ -256,6 +259,7 @@ class Pipeline:
         return {
             "estado": self.estado,
             "camera": self.camera_atual,
+            "camera_nome": getattr(self, "camera_nome", None),
             "camera_status": cap.status if cap else "parada",
             "camera_erro": cap.erro if cap else None,
             "camera_reconexoes": cap.reconexoes if cap else 0,

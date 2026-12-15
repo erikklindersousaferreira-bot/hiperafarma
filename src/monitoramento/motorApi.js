@@ -75,6 +75,12 @@ export const api = {
   status: () => chamar("/api/status"),
   eventos: () => chamar("/api/eventos"),
   diagnostico: () => chamar("/api/diagnostico"),
+  procurarCameras: () => chamar("/api/cameras/procurar"),
+  testarCameraRede: (c) => chamar("/api/cameras/rede/testar", { metodo: "POST", corpo: c }),
+  salvarCameraRede: (c, id) => (id
+    ? chamar(`/api/cameras/rede/${id}`, { metodo: "PUT", corpo: c })
+    : chamar("/api/cameras/rede", { metodo: "POST", corpo: c })),
+  removerCameraRede: (id) => chamar(`/api/cameras/rede/${id}`, { metodo: "DELETE" }),
   zonas: (camera) => chamar(`/api/zonas${q({ camera })}`),
   salvarZonas: (camera, zonas) => chamar(`/api/zonas${q({ camera })}`, { metodo: "PUT", corpo: { zonas } }),
   quadro: () => chamarImagem("/api/quadro"),

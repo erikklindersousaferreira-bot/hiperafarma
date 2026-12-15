@@ -2,8 +2,7 @@
 Captura da câmera em uma thread própria, sempre com o quadro mais recente (descarta os antigos,
 pra IA nunca ficar atrasada). Se a câmera cair, tenta reconectar sozinha.
 
-Fontes suportadas hoje: webcam local (índice 0, 1, 2...).
-Preparado para o futuro: `fonte` também aceita uma URL rtsp:// ou http:// de câmera IP.
+Fontes: webcam local (índice 0, 1, 2...) ou câmera de segurança pela rede (URL rtsp://, ver cameras_rede.py).
 """
 from __future__ import annotations
 
@@ -26,7 +25,8 @@ def _abrir(fonte, largura: int, altura: int):
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, altura)
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     else:
-        cap = cv2.VideoCapture(str(fonte))  # rtsp/http (câmeras IP — fase futura)
+        from .cameras_rede import abrir
+        cap = abrir(str(fonte))  # câmera de rede (RTSP por TCP, com tempo limite)
     return cap
 
 
@@ -94,7 +94,8 @@ class Captura:
             cap = _abrir(self.fonte, self.largura, self.altura)
             if not cap.isOpened():
                 cap.release()
-                self.erro = "Não foi possível abrir a câmera (está em uso por outro programa?)."
+                self.erro = ("Não conectou na câmera de rede (desligada, fora do Wi-Fi ou senha mudou?). Tentando de novo…"
+                             if isinstance(self.fonte, str) else "Não foi possível abrir a câmera (está em uso por outro programa?).")
                 self.status = "reconectando"
                 self.reconexoes += 1
                 self._parar.wait(espera)

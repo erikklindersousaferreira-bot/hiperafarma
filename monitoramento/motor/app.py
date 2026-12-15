@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from . import VERSAO
 from .banco import Banco
 from .camera import listar_cameras
+from .cameras_rede import MARCAS, Cadastro, ErroCamera, montar_url, procurar, testar, validar
 from .config import DADOS, MODELOS, carregar, salvar
 from .detector import Detector
 from .pipeline import Pipeline
@@ -46,6 +47,8 @@ def escolher_modelo() -> str:
     raise SystemExit("Nenhum modelo em monitoramento/modelos. Rode: python baixar_modelo.py")
 
 
+REDE = Cadastro(DADOS / "cameras_rede.json")
+
 ESTADO: dict = {"pipeline": None, "banco": None, "inicio": time.time(), "ws": 0, "ws_ultimo_envio": 0.0}
 
 
@@ -65,7 +68,7 @@ app = FastAPI(title="Motor IA — Monitoramento Inteligente", version=VERSAO, li
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(ORIGENS),
-    allow_methods=["GET", "POST", "PUT"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
@@ -142,25 +145,111 @@ def bloquear(tok: str = Depends(autorizado)):
     return {"ok": True}
 
 
+def _nome_webcam(i: int) -> str:
+    return "Câmera integrada" if i == 0 else f"Câmera USB {i}"
+
+
+def _resolver(chave) -> tuple[str, object, str]:
+    """chave da tela -> (chave, fonte pro OpenCV, nome)"""
+    chave = str(chave)[:40]
+    if chave.isdigit() and 0 <= int(chave) <= 9:
+        return chave, int(chave), _nome_webcam(int(chave))
+    c = REDE.obter(chave)
+    if not c:
+        raise HTTPException(400, "Câmera inválida.")
+    return chave, montar_url(c), c["nome"]
+
+
 @app.get("/api/cameras")
 def cameras(_: str = Depends(autorizado)):
     p = pipe()
     em_uso = p.camera_atual
-    lista = listar_cameras() if em_uso is None else []
-    if em_uso is not None:  # câmera ocupada pelo próprio motor: não dá pra testar de novo
-        lista = [{"indice": em_uso, "nome": "Câmera integrada" if em_uso == 0 else f"Câmera {em_uso}", "resolucao": p.status()["resolucao"], "em_uso": True}]
-    return {"cameras": lista}
+    rede = [REDE.publica(c) for c in REDE.todas()]
+    if em_uso is None:
+        webcams = [{**w, "chave": str(w["indice"]), "nome": _nome_webcam(w["indice"])} for w in listar_cameras()]
+    elif em_uso.isdigit():  # a webcam está ocupada pelo próprio motor: não dá pra testar de novo
+        webcams = [{"indice": int(em_uso), "chave": em_uso, "nome": _nome_webcam(int(em_uso)), "resolucao": p.status()["resolucao"], "em_uso": True}]
+    else:
+        webcams = []
+    return {"cameras": webcams + rede, "marcas": {k: {"nome": v["nome"], "porta": v["porta"], "usuario": v["usuario"], "canal": v["canal"]} for k, v in MARCAS.items()}}
+
+
+class CameraRedeIn(BaseModel):
+    nome: str = Field("", max_length=40)
+    marca: str
+    ip: str = Field(max_length=15)
+    porta: int = 554
+    usuario: str = Field("", max_length=64)
+    senha: str = Field("", max_length=128)
+    canal: int = 1
+    fluxo: str = "principal"
+    caminho: str = Field("", max_length=200)
+
+
+def _validar_rede(c: CameraRedeIn) -> dict:
+    try:
+        return validar(c.model_dump())
+    except (ErroCamera, ValueError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/cameras/procurar")
+def procurar_cameras(_: str = Depends(autorizado)):
+    return {"encontradas": procurar()}
+
+
+class PedidoTeste(CameraRedeIn):
+    id: str | None = None   # testar uma já salva sem digitar a senha de novo
+
+
+@app.post("/api/cameras/rede/testar")
+def testar_rede(c: PedidoTeste, _: str = Depends(autorizado)):
+    dados = _validar_rede(c)
+    if c.id and not c.senha:
+        salva = REDE.obter(c.id)
+        if salva:
+            dados["senha"] = salva.get("senha", "")
+    if pipe().camera_atual == c.id and pipe().estado != "parado":
+        return {"ok": True, "resolucao": pipe().status()["resolucao"], "aviso": "Já está ao vivo."}
+    return testar(dados)
+
+
+@app.post("/api/cameras/rede")
+def adicionar_rede(c: CameraRedeIn, _: str = Depends(autorizado)):
+    try:
+        return REDE.publica(REDE.adicionar(_validar_rede(c)))
+    except ErroCamera as e:
+        raise HTTPException(400, str(e))
+
+
+@app.put("/api/cameras/rede/{cid}")
+def atualizar_rede(cid: str, c: CameraRedeIn, _: str = Depends(autorizado)):
+    if pipe().camera_atual == cid:
+        raise HTTPException(409, "Encerre o monitoramento desta câmera antes de editar.")
+    try:
+        return REDE.publica(REDE.atualizar(cid, _validar_rede(c)))
+    except ErroCamera as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/cameras/rede/{cid}")
+def remover_rede(cid: str, _: str = Depends(autorizado)):
+    if pipe().camera_atual == cid:
+        raise HTTPException(409, "Encerre o monitoramento desta câmera antes de remover.")
+    try:
+        REDE.remover(cid)
+    except ErroCamera as e:
+        raise HTTPException(404, str(e))
+    return {"ok": True}
 
 
 class PedidoCamera(BaseModel):
-    camera: int = 0
+    camera: int | str = "0"
 
 
 @app.post("/api/monitoramento/iniciar")
 def iniciar(p: PedidoCamera, _: str = Depends(autorizado)):
-    if p.camera < 0 or p.camera > 9:
-        raise HTTPException(400, "Câmera inválida.")
-    pipe().iniciar(p.camera)
+    pipe().iniciar(*_resolver(p.camera))
     return pipe().status()
 
 
@@ -216,10 +305,9 @@ def diagnostico(_: str = Depends(autorizado)):
 CORES_VALIDAS = {"preto", "branco", "cinza", "vermelho", "laranja", "amarelo", "verde", "azul", "roxo", "rosa", "marrom"}
 
 
-def _camera_id(indice: int) -> str:
-    if indice < 0 or indice > 9:
-        raise HTTPException(400, "Câmera inválida.")
-    return ESTADO["banco"].camera(CFG["dispositivo_id"], indice, "Câmera integrada" if indice == 0 else f"Câmera {indice}")
+def _camera_id(chave: str) -> str:
+    chave, _fonte, nome = _resolver(chave)
+    return ESTADO["banco"].camera(CFG["dispositivo_id"], chave, nome)
 
 
 class ZonaIn(BaseModel):
@@ -237,12 +325,12 @@ class ZonasIn(BaseModel):
 
 
 @app.get("/api/zonas")
-def ler_zonas(camera: int = 0, _: str = Depends(autorizado)):
+def ler_zonas(camera: str = "0", _: str = Depends(autorizado)):
     return {"camera": camera, "zonas": ESTADO["banco"].zonas(_camera_id(camera))}
 
 
 @app.put("/api/zonas")
-def gravar_zonas(dados: ZonasIn, camera: int = 0, _: str = Depends(autorizado)):
+def gravar_zonas(dados: ZonasIn, camera: str = "0", _: str = Depends(autorizado)):
     vistos = set()
     for z in dados.zonas:
         if z.tipo not in TIPOS:
