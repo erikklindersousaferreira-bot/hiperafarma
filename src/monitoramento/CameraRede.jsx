@@ -7,12 +7,14 @@ import Icone from "./Icone";
 
 const DICAS = {
   yoosee: [
-    "Câmera e notebook no mesmo Wi-Fi.",
+    "Câmera e notebook no mesmo Wi-Fi. Porta: deixe 554.",
     "IP: no app Yoosee, abra a câmera → Configurações → Rede (ou veja na lista de aparelhos do roteador). Ou clique em Procurar na rede.",
-    "Usuário: admin. Senha: a senha do aparelho criada no app (em algumas versões aparece como “senha NVR” ou “senha do visitante” em Segurança) — não é a senha da sua conta Yoosee.",
+    "Usuário: admin (sempre).",
+    "Senha: NÃO é a senha da sua conta Yoosee. No app: abra a câmera → engrenagem (Configurações) → Configurações de segurança → crie/troque a “Senha do administrador” (em algumas versões: “Senha NVR”). Use essa aqui.",
+    "Se der erro de caminho, o teste procura sozinho o caminho certo.",
   ],
   intelbras: [
-    "Use o IP do NVR/DVR (no aparelho: Menu → Rede) e o mesmo usuário/senha de quando você entra no NVR.",
+    "Use o IP do NVR/DVR (no aparelho: Menu → Rede) e o mesmo usuário/senha de quando você entra no NVR (normalmente usuário admin). Porta: 554.",
     "Canal = número da câmera no NVR (a câmera da porta, por exemplo 1).",
   ],
   hikvision: [
@@ -50,7 +52,11 @@ export default function CameraRede({ camera, marcas, onFechar, onSalvo, onBloque
   };
   const testar = async () => {
     setOcupado("testar"); setErro(""); setTeste(null);
-    try { setTeste(await api.testarCameraRede({ ...corpo(), id: camera?.id })); } catch (e) { tratar(e); }
+    try {
+      const r = await api.testarCameraRede({ ...corpo(), id: camera?.id });
+      if (r.sugestao) setF((o) => ({ ...o, ...r.sugestao }));   // achou o caminho certo: já preenche
+      setTeste(r);
+    } catch (e) { tratar(e); }
     setOcupado("");
   };
   const salvar = async () => {
@@ -146,14 +152,14 @@ export default function CameraRede({ camera, marcas, onFechar, onSalvo, onBloque
       {teste ? (
         <p role="status" style={{ margin: "12px 0 0", fontSize: 13, color: teste.ok ? K.verde : K.vermelho, display: "flex", gap: 6, alignItems: "flex-start" }}>
           <Icone nome={teste.ok ? "atividade" : "alerta"} tamanho={14} />
-          {teste.ok ? `Conectou! Imagem ${teste.resolucao}. Agora é só salvar.` : teste.erro}
+          {teste.ok ? (teste.aviso ? `Conectou! Imagem ${teste.resolucao}. ${teste.aviso}` : `Conectou! Imagem ${teste.resolucao}. Agora é só salvar.`) : teste.erro}
         </p>
       ) : null}
       {erro ? <p role="alert" style={{ margin: "12px 0 0", fontSize: 13, color: K.vermelho }}>{erro}</p> : null}
 
       <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
         <button type="button" onClick={testar} disabled={!podeTestar || !!ocupado} style={botao("secundario", !podeTestar || !!ocupado)}>
-          {ocupado === "testar" ? "Testando (até 12 s)…" : "Testar conexão"}
+          {ocupado === "testar" ? "Testando (pode levar até 1 min)…" : "Testar conexão"}
         </button>
         <button type="button" onClick={salvar} disabled={!podeTestar || !!ocupado} style={botao("primario", !podeTestar || !!ocupado)}>
           <Icone nome="salvar" tamanho={13} /> {ocupado === "salvar" ? "Salvando…" : "Salvar câmera"}

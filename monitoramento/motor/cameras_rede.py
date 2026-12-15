@@ -9,8 +9,11 @@ Câmeras de segurança pela rede (RTSP): câmera Wi-Fi (Yoosee etc.), câmera IP
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import ipaddress
 import json
+import re
 import os
 import socket
 import threading
@@ -65,17 +68,21 @@ def ip_local(ip: str) -> str:
     return str(end)
 
 
-def montar_url(c: dict, esconder_senha: bool = False) -> str:
+def caminho_video(c: dict, esconder_senha: bool = False) -> str:
     m = MARCAS.get(c["marca"]) or MARCAS["outro"]
-    senha = "•••" if esconder_senha else c.get("senha", "")
     caminho = c.get("caminho") if c["marca"] == "outro" else m[c.get("fluxo", "principal")]
     caminho = (caminho or "").format(canal=int(c.get("canal") or 1), usuario=quote(c.get("usuario", ""), safe=""),
                                      senha="•••" if esconder_senha else quote(c.get("senha", ""), safe=""))
     if caminho and not caminho.startswith("/"):
         caminho = "/" + caminho
+    return caminho
+
+
+def montar_url(c: dict, esconder_senha: bool = False) -> str:
     usuario = c.get("usuario", "")
-    cred = f"{quote(usuario, safe='')}:{senha if esconder_senha else quote(senha, safe='')}@" if usuario else ""
-    return f"rtsp://{cred}{c['ip']}:{int(c.get('porta') or 554)}{caminho}"
+    senha = "•••" if esconder_senha else quote(c.get("senha", ""), safe="")
+    cred = f"{quote(usuario, safe='')}:{senha}@" if usuario else ""
+    return f"rtsp://{cred}{c['ip']}:{int(c.get('porta') or 554)}{caminho_video(c, esconder_senha)}"
 
 
 def validar(dados: dict) -> dict:
@@ -122,15 +129,68 @@ def _porta_aberta(ip: str, porta: int, timeout: float = 1.5) -> bool:
         return False
 
 
-def testar(c: dict, timeout_s: float = 12) -> dict:
-    """Tenta pegar 1 quadro. Devolve {ok, resolucao} ou {ok: False, erro} com explicação simples."""
-    if not _porta_aberta(c["ip"], c["porta"]):
-        return {"ok": False, "erro": f"Nada respondeu em {c['ip']}:{c['porta']}. Confira se a câmera está ligada, "
-                                     "no mesmo Wi-Fi/roteador do notebook e se o IP está certo."}
-    resultado: dict = {"ok": False, "erro": "A câmera respondeu, mas não mandou imagem. Confira usuário, senha e a marca/caminho."}
+# ---- diagnóstico RTSP (sem vídeo): descobre se o erro é senha ou caminho -------------------
+CAMINHOS_COMUNS = [
+    "/onvif1", "/onvif2", "/live/ch00_0", "/live/ch00_1", "/11", "/12",
+    "/cam/realmonitor?channel=1&subtype=0", "/Streaming/Channels/101", "/h264/ch1/main/av_stream",
+    "/user={usuario}&password={senha}&channel=1&stream=0.sdp", "/stream1", "/live", "/h264Preview_01_main",
+    "/media/video1", "/ch0_0.h264", "/",
+]
+
+
+def _rtsp_pedido(ip: str, porta: int, url: str, cabecalhos: dict, timeout: float = 4) -> tuple[int, dict]:
+    linhas = [f"DESCRIBE {url} RTSP/1.0", "CSeq: 2", "Accept: application/sdp", "User-Agent: Hiperafarma-Monitoramento"]
+    linhas += [f"{k}: {v}" for k, v in cabecalhos.items()]
+    with socket.create_connection((ip, porta), timeout=timeout) as sk:
+        sk.settimeout(timeout)
+        sk.sendall(("\r\n".join(linhas) + "\r\n\r\n").encode())
+        dados = b""
+        while b"\r\n\r\n" not in dados and len(dados) < 16384:
+            parte = sk.recv(4096)
+            if not parte:
+                break
+            dados += parte
+    texto = dados.decode("latin-1")
+    m = re.match(r"RTSP/1\.\d\s+(\d{3})", texto)
+    cab = {}
+    for linha in texto.split("\r\n")[1:]:
+        if ":" in linha:
+            k, v = linha.split(":", 1)
+            cab.setdefault(k.strip().lower(), v.strip())
+    return (int(m.group(1)) if m else 0), cab
+
+
+def rtsp_describe(c: dict, caminho: str | None = None) -> int:
+    """Código RTSP do caminho (200 ok, 401 senha, 404 caminho...). 0 = não respondeu direito."""
+    alvo = c if caminho is None else {**c, "marca": "outro", "caminho": caminho}
+    url_sem = f"rtsp://{c['ip']}:{int(c['porta'])}{caminho_video(alvo)}"
+    try:
+        cod, cab = _rtsp_pedido(c["ip"], c["porta"], url_sem, {})
+        if cod != 401:
+            return cod
+        aut = cab.get("www-authenticate", "")
+        usuario, senha = c.get("usuario", ""), c.get("senha", "")
+        if aut.lower().startswith("digest"):
+            campos = dict(re.findall(r'(\w+)="?([^",]*)"?', aut))
+            realm, nonce = campos.get("realm", ""), campos.get("nonce", "")
+            ha1 = hashlib.md5(f"{usuario}:{realm}:{senha}".encode()).hexdigest()
+            ha2 = hashlib.md5(f"DESCRIBE:{url_sem}".encode()).hexdigest()
+            resp = hashlib.md5(f"{ha1}:{nonce}:{ha2}".encode()).hexdigest()
+            hdr = f'Digest username="{usuario}", realm="{realm}", nonce="{nonce}", uri="{url_sem}", response="{resp}"'
+        else:
+            hdr = "Basic " + base64.b64encode(f"{usuario}:{senha}".encode()).decode()
+        cod, _ = _rtsp_pedido(c["ip"], c["porta"], url_sem, {"Authorization": hdr})
+        return cod
+    except OSError:
+        return 0
+
+
+def _abre_imagem(url: str, timeout_s: float) -> str | None:
+    """Resolução se conseguiu 1 quadro, None se não."""
+    res: dict = {}
 
     def tentar():
-        cap = abrir(montar_url(c), int(timeout_s * 1000) - 2000)
+        cap = abrir(url, int(timeout_s * 1000) - 2000)
         try:
             if not cap.isOpened():
                 return
@@ -138,8 +198,7 @@ def testar(c: dict, timeout_s: float = 12) -> dict:
                 lido, img = cap.read()
                 if lido and img is not None:
                     h, w = img.shape[:2]
-                    resultado.clear()
-                    resultado.update({"ok": True, "resolucao": f"{w}x{h}"})
+                    res["r"] = f"{w}x{h}"
                     return
         finally:
             cap.release()
@@ -147,9 +206,48 @@ def testar(c: dict, timeout_s: float = 12) -> dict:
     t = threading.Thread(target=tentar, daemon=True)
     t.start()
     t.join(timeout_s)
-    if t.is_alive():
-        return {"ok": False, "erro": "A câmera demorou demais para mandar imagem. Tente a qualidade Leve ou confira a senha."}
-    return resultado
+    return res.get("r")
+
+
+def testar(c: dict, timeout_s: float = 12) -> dict:
+    """Tenta pegar 1 quadro. Se falhar, descobre o motivo (senha ou caminho) e procura o caminho certo."""
+    if not _porta_aberta(c["ip"], c["porta"]):
+        return {"ok": False, "erro": f"Nada respondeu em {c['ip']}:{c['porta']}. Confira se a câmera está ligada, "
+                                     "no mesmo Wi-Fi/roteador do notebook, o IP e a porta (quase sempre 554)."}
+    r = _abre_imagem(montar_url(c), timeout_s)
+    if r:
+        return {"ok": True, "resolucao": r}
+
+    cod = rtsp_describe(c)
+    if cod == 401:
+        return {"ok": False, "motivo": "senha",
+                "erro": "A câmera recusou o usuário ou a senha. O caminho está certo — confira só usuário e senha."}
+    if cod == 200:
+        return {"ok": False, "motivo": "formato",
+                "erro": "Usuário, senha e caminho estão certos, mas a imagem não abriu. Tente a qualidade Leve "
+                        "(ou, no app/NVR, mude o vídeo da câmera de H.265 para H.264)."}
+
+    # caminho errado (404/400/sem resposta): testa os caminhos mais comuns com o mesmo usuário e senha
+    recusou_senha = False
+    for caminho in CAMINHOS_COMUNS:
+        cod = rtsp_describe(c, caminho)
+        if cod == 401:
+            recusou_senha = True
+        if cod == 200:
+            r = _abre_imagem(montar_url({**c, "marca": "outro", "caminho": caminho}), timeout_s)
+            sug = {"marca": "outro", "caminho": caminho}
+            mostra = caminho.split("&password")[0]
+            if r:
+                return {"ok": True, "resolucao": r, "sugestao": sug,
+                        "aviso": f"Achei o caminho certo ({mostra}) e já ajustei. É só salvar."}
+            return {"ok": False, "motivo": "formato", "sugestao": sug,
+                    "erro": f"Achei o caminho ({mostra}) e a senha está certa, mas a imagem não abriu. Tente de novo; "
+                            "se continuar, no app/NVR mude o vídeo da câmera de H.265 para H.264."}
+    if recusou_senha:
+        return {"ok": False, "motivo": "senha", "erro": "A câmera existe, mas recusou o usuário ou a senha. Confira usuário e senha."}
+    return {"ok": False, "motivo": "caminho",
+            "erro": "A câmera respondeu, mas não achei o caminho do vídeo. Confira a marca escolhida; se for Yoosee, "
+                    "veja se a opção de visualização no NVR/ONVIF está ligada no app."}
 
 
 def procurar(timeout: float = 0.35) -> list[dict]:
