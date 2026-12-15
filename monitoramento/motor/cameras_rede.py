@@ -57,6 +57,10 @@ MARCAS = {
 }
 
 
+# câmeras de 2 lentes (ex.: Yoosee dupla) mandam as duas imagens grudadas num quadro só
+RECORTES = ("inteira", "cima", "baixo", "esquerda", "direita")
+
+
 class ErroCamera(ValueError):
     pass
 
@@ -100,6 +104,9 @@ def validar(dados: dict) -> dict:
         raise ErroCamera("Canal inválido (1 a 64).")
     fluxo = dados.get("fluxo") or "principal"
     transporte = dados.get("transporte") or "tcp"
+    recorte = dados.get("recorte") or "inteira"
+    if recorte not in RECORTES:
+        raise ErroCamera("Parte da imagem inválida.")
     if transporte not in ("tcp", "udp", "proprio"):
         raise ErroCamera("Transporte inválido.")
     if fluxo not in ("principal", "leve"):
@@ -111,7 +118,7 @@ def validar(dados: dict) -> dict:
     return {
         "nome": nome, "marca": marca, "ip": ip_local(dados.get("ip") or ""), "porta": porta,
         "usuario": (dados.get("usuario") or "").strip()[:64], "senha": (dados.get("senha") or "")[:128],
-        "canal": canal, "fluxo": fluxo, "caminho": caminho[:200], "transporte": transporte,
+        "canal": canal, "fluxo": fluxo, "caminho": caminho[:200], "transporte": transporte, "recorte": recorte,
     }
 
 
@@ -529,7 +536,7 @@ class Cadastro:
         """O que o navegador pode ver (sem senha)."""
         return {"id": c["id"], "chave": c["id"], "nome": c["nome"], "marca": c["marca"], "ip": c["ip"], "porta": c["porta"],
                 "usuario": c["usuario"], "canal": c["canal"], "fluxo": c["fluxo"], "caminho": c.get("caminho", ""),
-                "transporte": c.get("transporte", "tcp"), "endereco": montar_url(c, esconder_senha=True), "rede": True}
+                "transporte": c.get("transporte", "tcp"), "recorte": c.get("recorte", "inteira"), "endereco": montar_url(c, esconder_senha=True), "rede": True}
 
     def adicionar(self, c: dict) -> dict:
         with self._trava:

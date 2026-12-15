@@ -27,8 +27,8 @@ const DICAS = {
 
 export default function CameraRede({ camera, marcas, onFechar, onSalvo, onBloqueado }) {
   const [f, setF] = useState(() => camera
-    ? { nome: camera.nome, marca: camera.marca, ip: camera.ip, porta: camera.porta, usuario: camera.usuario, senha: "", canal: camera.canal, fluxo: camera.fluxo, caminho: camera.caminho || "", transporte: camera.transporte || "tcp" }
-    : { nome: "", marca: "yoosee", ip: "", porta: 554, usuario: "admin", senha: "", canal: 1, fluxo: "principal", caminho: "", transporte: "tcp" });
+    ? { nome: camera.nome, marca: camera.marca, ip: camera.ip, porta: camera.porta, usuario: camera.usuario, senha: "", canal: camera.canal, fluxo: camera.fluxo, caminho: camera.caminho || "", transporte: camera.transporte || "tcp", recorte: camera.recorte || "inteira" }
+    : { nome: "", marca: "yoosee", ip: "", porta: 554, usuario: "admin", senha: "", canal: 1, fluxo: "principal", caminho: "", transporte: "tcp", recorte: "inteira" });
   const [teste, setTeste] = useState(null);        // {ok, resolucao | erro}
   const [achadas, setAchadas] = useState(null);
   const [ocupado, setOcupado] = useState("");
@@ -96,6 +96,15 @@ export default function CameraRede({ camera, marcas, onFechar, onSalvo, onBloque
           <select value={f.fluxo} onChange={(e) => mudar("fluxo", e.target.value)} disabled={f.marca === "outro"} style={campo}>
             <option value="principal">Principal (HD)</option>
             <option value="leve">Leve (mais rápida)</option>
+          </select>
+        </Campo>
+        <Campo rotulo="Parte da imagem (câmera de 2 lentes)">
+          <select value={f.recorte} onChange={(e) => setF((o) => ({ ...o, recorte: e.target.value }))} style={campo}>
+            <option value="inteira">Imagem inteira</option>
+            <option value="cima">Só a de cima</option>
+            <option value="baixo">Só a de baixo</option>
+            <option value="esquerda">Só a da esquerda</option>
+            <option value="direita">Só a da direita</option>
           </select>
         </Campo>
 

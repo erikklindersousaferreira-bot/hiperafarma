@@ -48,6 +48,20 @@ def listar_cameras(max_indice: int = 5) -> list[dict]:
     return achadas
 
 
+def recortar(img: np.ndarray, parte: str) -> np.ndarray:
+    """Só uma das imagens de uma câmera de 2 lentes (metade de cima/baixo/esquerda/direita)."""
+    h, w = img.shape[:2]
+    if parte == "cima":
+        return img[: h // 2]
+    if parte == "baixo":
+        return img[h // 2:]
+    if parte == "esquerda":
+        return img[:, : w // 2]
+    if parte == "direita":
+        return img[:, w // 2:]
+    return img
+
+
 @dataclass
 class Quadro:
     imagem: np.ndarray
@@ -58,6 +72,7 @@ class Quadro:
 class Captura:
     def __init__(self, fonte, largura: int = 1280, altura: int = 720):
         self.fonte = fonte
+        self.recorte = fonte.get("recorte", "inteira") if isinstance(fonte, dict) else "inteira"
         self.largura = largura
         self.altura = altura
         self.status = "parada"  # parada | conectando | ao_vivo | reconectando | erro
@@ -119,6 +134,7 @@ class Captura:
                     time.sleep(0.02)
                     continue
                 falhas = 0
+                img = recortar(img, self.recorte)
                 numero += 1
                 h, w = img.shape[:2]
                 self.resolucao = (w, h)
