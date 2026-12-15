@@ -100,7 +100,7 @@ def validar(dados: dict) -> dict:
         raise ErroCamera("Canal inválido (1 a 64).")
     fluxo = dados.get("fluxo") or "principal"
     transporte = dados.get("transporte") or "tcp"
-    if transporte not in ("tcp", "udp"):
+    if transporte not in ("tcp", "udp", "proprio"):
         raise ErroCamera("Transporte inválido.")
     if fluxo not in ("principal", "leve"):
         raise ErroCamera("Qualidade inválida.")
@@ -188,6 +188,9 @@ def _tem_av() -> bool:
 
 
 def abrir(url: str, timeout_ms: int = 8000, transporte: str = "tcp"):
+    if transporte == "proprio":   # leitor próprio (câmeras que o FFmpeg não abre, ex.: Yoosee)
+        from .rtsp_proprio import LeitorRTSP
+        return LeitorRTSP(url, timeout_ms / 1000)
     if _tem_av():
         return CapturaAV(url, transporte, timeout_ms / 1000)
     params = []
@@ -371,21 +374,28 @@ def _abre_imagem(url: str, timeout_s: float, transporte: str = "tcp", log: list 
                     return
             res["etapa"] = getattr(cap, "erro", None) or res["etapa"]
         finally:
+            res["passos"] = list(getattr(cap, "passos", []) or [])
             cap.release()
 
     t = threading.Thread(target=tentar, daemon=True)
     t.start()
     t.join(timeout_s)
     if log is not None:
-        log.append({"caminho": rotulo, "etapa": f"imagem ({transporte.upper()})", "codigo": 200 if res.get("r") else 0,
+        log.append({"caminho": rotulo, "etapa": f"imagem ({'LEITOR PRÓPRIO' if transporte == 'proprio' else transporte.upper()})", "codigo": 200 if res.get("r") else 0,
                     "resposta": res.get("r") or res["etapa"], "servidor": ""})
+        for passo in res.get("passos", [])[:30]:
+            log.append({"caminho": "", "etapa": "  leitor próprio", "codigo": 0, "resposta": passo, "servidor": ""})
     return res.get("r")
 
 
 def _abre_qualquer(c: dict, timeout_s: float, log: list | None) -> tuple[str | None, str]:
-    """Tenta o transporte salvo e depois o outro. Devolve (resolução, transporte que funcionou)."""
+    """Tenta o jeito salvo e depois os outros (TCP, UDP e o leitor próprio).
+    Devolve (resolução, jeito que funcionou)."""
     primeiro = c.get("transporte") or "tcp"
-    for tr in (primeiro, "udp" if primeiro == "tcp" else "tcp"):
+    ordem = [primeiro] + [t for t in ("tcp", "udp", "proprio") if t != primeiro]
+    if not _tem_av():
+        ordem = [t for t in ordem if t != "proprio"]
+    for tr in ordem:
         r = _abre_imagem(montar_url(c), timeout_s, tr, log, caminho_video(c, esconder_senha=True))
         if r:
             return r, tr
@@ -418,11 +428,11 @@ def testar(c: dict, timeout_s: float = 12) -> dict:
         if log:
             log[-1]["etapa"] += " — senha errada de propósito"
         if cod_errada == 400:
-            return {"ok": False, "motivo": "senha", "detalhes": log,
-                    "erro": "A câmera responde igual com a sua senha e com uma senha errada de propósito: "
-                            "ela NÃO está aceitando a senha digitada. Troque a senha em Conexão NVR no app "
-                            "(só letras e números, até 8 caracteres) e digite a nova aqui — no Editar, o campo "
-                            "senha em branco mantém a antiga."}
+            # Visto em câmeras Yoosee/GW (firmware HiIpCamera): respondem 400 a QUALQUER pedido de vídeo
+            # que leve senha, certa ou errada. Não dá pra saber se a senha está certa por aqui.
+            return {"ok": False, "motivo": "firmware", "detalhes": log,
+                    "erro": "Esta câmera recusa (400) todo pedido de vídeo que leva senha (defeito conhecido de algumas "
+                            "Yoosee) e nem o leitor próprio conseguiu abrir. Abra “Detalhes técnicos” e me mande um print."}
 
     def achou(caminho: str, origem: str) -> dict:
         mostra = caminho.split("&password")[0]
@@ -432,7 +442,7 @@ def testar(c: dict, timeout_s: float = 12) -> dict:
             return {"ok": True, "resolucao": r, "sugestao": sug,
                     "aviso": f"Achei o caminho certo ({mostra}, {origem}) e já ajustei. É só salvar."}
         return {"ok": False, "motivo": "formato", "sugestao": sug, "detalhes": log,
-                "erro": f"Achei o caminho ({mostra}, {origem}) e a senha está certa, mas a imagem não abriu (testei TCP e UDP). "
+                "erro": f"Achei o caminho ({mostra}, {origem}) e a senha está certa, mas a imagem não abriu (testei TCP, UDP e o leitor próprio). "
                         "Abra “Detalhes técnicos” e me mande um print."}
 
     # 1) pergunta pra própria câmera (ONVIF)

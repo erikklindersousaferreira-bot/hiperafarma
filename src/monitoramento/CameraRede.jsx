@@ -10,7 +10,7 @@ const DICAS = {
     "Câmera e notebook no mesmo Wi-Fi. Porta: deixe 554.",
     "IP: no app Yoosee, abra a câmera → Configurações → Rede (ou veja na lista de aparelhos do roteador). Ou clique em Procurar na rede.",
     "Usuário: admin (sempre).",
-    "Senha: NÃO é a senha da sua conta Yoosee. No app: abra a câmera → engrenagem (Configurações) → Configurações de segurança → crie/troque a “Senha do administrador” (em algumas versões: “Senha NVR”). Use essa aqui.",
+    "Senha: NÃO é a senha da sua conta Yoosee. No app: abra a câmera → engrenagem → Conexão NVR → deixe “Ativar a conexão” ligado → Alterar senha. Use só letras e números.",
     "Se der erro de caminho, o teste procura sozinho o caminho certo.",
   ],
   intelbras: [
@@ -27,8 +27,8 @@ const DICAS = {
 
 export default function CameraRede({ camera, marcas, onFechar, onSalvo, onBloqueado }) {
   const [f, setF] = useState(() => camera
-    ? { nome: camera.nome, marca: camera.marca, ip: camera.ip, porta: camera.porta, usuario: camera.usuario, senha: "", canal: camera.canal, fluxo: camera.fluxo, caminho: camera.caminho || "" }
-    : { nome: "", marca: "yoosee", ip: "", porta: 554, usuario: "admin", senha: "", canal: 1, fluxo: "principal", caminho: "" });
+    ? { nome: camera.nome, marca: camera.marca, ip: camera.ip, porta: camera.porta, usuario: camera.usuario, senha: "", canal: camera.canal, fluxo: camera.fluxo, caminho: camera.caminho || "", transporte: camera.transporte || "tcp" }
+    : { nome: "", marca: "yoosee", ip: "", porta: 554, usuario: "admin", senha: "", canal: 1, fluxo: "principal", caminho: "", transporte: "tcp" });
   const [teste, setTeste] = useState(null);        // {ok, resolucao | erro}
   const [achadas, setAchadas] = useState(null);
   const [ocupado, setOcupado] = useState("");
@@ -164,7 +164,7 @@ export default function CameraRede({ camera, marcas, onFechar, onSalvo, onBloque
                 <tr key={i} style={{ borderBottom: `1px solid ${K.fundo}` }}>
                   <td style={{ padding: "3px 6px", wordBreak: "break-all" }}>{d.caminho}</td>
                   <td style={{ padding: "3px 6px", whiteSpace: "nowrap" }}>{d.etapa}</td>
-                  <td style={{ padding: "3px 6px", whiteSpace: "nowrap" }}>{d.resposta || d.codigo}</td>
+                  <td style={{ padding: "3px 6px", wordBreak: "break-word" }}>{d.resposta || d.codigo}</td>
                   <td style={{ padding: "3px 6px" }}>{d.servidor}</td>
                 </tr>
               ))}
@@ -176,7 +176,7 @@ export default function CameraRede({ camera, marcas, onFechar, onSalvo, onBloque
 
       <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
         <button type="button" onClick={testar} disabled={!podeTestar || !!ocupado} style={botao("secundario", !podeTestar || !!ocupado)}>
-          {ocupado === "testar" ? "Testando (pode levar até 1 min)…" : "Testar conexão"}
+          {ocupado === "testar" ? "Testando (pode levar até 2 min)…" : "Testar conexão"}
         </button>
         <button type="button" onClick={salvar} disabled={!podeTestar || !!ocupado} style={botao("primario", !podeTestar || !!ocupado)}>
           <Icone nome="salvar" tamanho={13} /> {ocupado === "salvar" ? "Salvando…" : "Salvar câmera"}

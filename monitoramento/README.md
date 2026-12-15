@@ -80,6 +80,7 @@ No **Ao vivo** → **+ Câmera de segurança**: escolha a marca, digite o IP (ou
 - A câmera precisa estar na **mesma rede** (Wi-Fi/roteador) do notebook. Só são aceitos IPs da rede local.
 - A senha da câmera fica só em `monitoramento\dados\cameras_rede.json` neste computador (fora do git) e nunca é mostrada no painel.
 - Se ficar lento, troque a **Qualidade** para **Leve**.
+- **Yoosee**: usuário `admin` e a senha de *Conexão NVR* no app (use só letras, números e `_ . -`). Essas câmeras recusam o pedido de vídeo padrão (400 Bad Request); o teste percebe e usa o **leitor próprio** (`motor/rtsp_proprio.py`), que fala com elas do jeito que aceitam.
 - Para contar entradas direito, a câmera tem que ver a porta **de cima**, mostrando o chão por onde a pessoa passa.
 
 ### Marcar as zonas (aba Zonas — faça uma vez por câmera)
@@ -123,7 +124,7 @@ Permanência média/mediana usa **só visitas concluídas**. Tempos de caixa/ate
 
 ## Testes
 
-`monitoramento\rodar-testes.bat` roda 33 testes automáticos:
+`monitoramento\rodar-testes.bat` roda 37 testes automáticos:
 
 - **Rastreamento**: pessoa andando ganha um número só; duas pessoas se cruzando mantêm os números; escondida por 2 s recupera; virar de costas mantém; duas roupas iguais viram inconclusivo; ruído de 1 quadro é descartado; quem sai é encerrado.
 - **Segurança**: hash, trava por tentativas (inclusive depois de reiniciar), bloqueio por inatividade, troca de senha derruba sessões.
@@ -177,6 +178,7 @@ monitoramento/
     seguranca.py         senha (hash), travas, sessões
     camera.py            webcam ou câmera de rede, com reconexão
     cameras_rede.py      cadastro de câmeras de segurança (RTSP), teste e busca na rede
+    rtsp_proprio.py      leitor RTSP próprio (Yoosee e outras que o FFmpeg não abre)
     detector.py          YOLOX via ONNX Runtime
     aparencia.py         cor de camisa/calça (sem rosto)
     rastreador.py        números temporários, recuperação, inconclusivos
