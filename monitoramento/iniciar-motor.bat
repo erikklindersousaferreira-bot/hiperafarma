@@ -21,12 +21,16 @@ if not defined PYEXE (
 )
 echo Usando Python: %PYEXE%
 
-rem 2) Ambiente isolado (so na primeira vez)
+rem 2) Ambiente isolado (na primeira vez e sempre que a lista de pacotes mudar)
+if exist ".venv\instalado.ok" (
+  fc /b requirements.txt ".venv\requisitos.txt" >nul 2>nul || del ".venv\instalado.ok"
+)
 if not exist ".venv\instalado.ok" (
-  echo Preparando o motor ^(so na primeira vez, pode levar alguns minutos^)...
+  echo Preparando o motor ^(instalando pacotes, pode levar alguns minutos^)...
   if not exist ".venv\Scripts\python.exe" %PYEXE% -m venv .venv || goto erro
   ".venv\Scripts\python" -m pip install --upgrade pip >nul
   ".venv\Scripts\python" -m pip install -r requirements.txt || goto erro
+  copy /y requirements.txt ".venv\requisitos.txt" >nul
   echo ok> ".venv\instalado.ok"
 )
 

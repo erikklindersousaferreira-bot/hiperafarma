@@ -26,7 +26,10 @@ def _abrir(fonte, largura: int, altura: int):
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     else:
         from .cameras_rede import abrir
-        cap = abrir(str(fonte))  # câmera de rede (RTSP por TCP, com tempo limite)
+        if isinstance(fonte, dict):
+            cap = abrir(fonte["url"], transporte=fonte.get("transporte", "tcp"))
+        else:
+            cap = abrir(str(fonte))  # câmera de rede (RTSP por TCP, com tempo limite)
     return cap
 
 
@@ -95,7 +98,7 @@ class Captura:
             if not cap.isOpened():
                 cap.release()
                 self.erro = ("Não conectou na câmera de rede (desligada, fora do Wi-Fi ou senha mudou?). Tentando de novo…"
-                             if isinstance(self.fonte, str) else "Não foi possível abrir a câmera (está em uso por outro programa?).")
+                             if not isinstance(self.fonte, int) else "Não foi possível abrir a câmera (está em uso por outro programa?).")
                 self.status = "reconectando"
                 self.reconexoes += 1
                 self._parar.wait(espera)

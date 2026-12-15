@@ -157,7 +157,7 @@ def _resolver(chave) -> tuple[str, object, str]:
     c = REDE.obter(chave)
     if not c:
         raise HTTPException(400, "Câmera inválida.")
-    return chave, montar_url(c), c["nome"]
+    return chave, {"url": montar_url(c), "transporte": c.get("transporte", "tcp")}, c["nome"]
 
 
 @app.get("/api/cameras")
@@ -184,6 +184,7 @@ class CameraRedeIn(BaseModel):
     canal: int = 1
     fluxo: str = "principal"
     caminho: str = Field("", max_length=200)
+    transporte: str = "tcp"
 
 
 def _validar_rede(c: CameraRedeIn) -> dict:

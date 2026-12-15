@@ -23,8 +23,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote
 
-# RTSP por TCP é bem mais estável no Wi-Fi (por UDP a imagem vem cinza/quebrada)
+# RTSP por TCP é mais estável no Wi-Fi; algumas câmeras (ex.: Yoosee) só mandam por UDP.
+# O teste descobre qual funciona e guarda em "transporte". A opção do FFmpeg é global do processo,
+# então a troca é feita com trava, só no momento de abrir.
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
+_TRAVA_ABRIR = threading.Lock()
 
 import cv2  # noqa: E402
 
@@ -96,6 +99,9 @@ def validar(dados: dict) -> dict:
     if not 1 <= canal <= 64:
         raise ErroCamera("Canal inválido (1 a 64).")
     fluxo = dados.get("fluxo") or "principal"
+    transporte = dados.get("transporte") or "tcp"
+    if transporte not in ("tcp", "udp"):
+        raise ErroCamera("Transporte inválido.")
     if fluxo not in ("principal", "leve"):
         raise ErroCamera("Qualidade inválida.")
     caminho = (dados.get("caminho") or "").strip()
@@ -105,15 +111,91 @@ def validar(dados: dict) -> dict:
     return {
         "nome": nome, "marca": marca, "ip": ip_local(dados.get("ip") or ""), "porta": porta,
         "usuario": (dados.get("usuario") or "").strip()[:64], "senha": (dados.get("senha") or "")[:128],
-        "canal": canal, "fluxo": fluxo, "caminho": caminho[:200],
+        "canal": canal, "fluxo": fluxo, "caminho": caminho[:200], "transporte": transporte,
     }
 
 
-def abrir(url: str, timeout_ms: int = 8000):
+class CapturaAV:
+    """Leitor RTSP com PyAV (FFmpeg). Mesma "cara" do cv2.VideoCapture: isOpened/read/release.
+    Vantagem: guarda a mensagem de erro real (ex.: 400 Bad Request, codec não suportado)."""
+
+    def __init__(self, url: str, transporte: str = "tcp", timeout_s: float = 8):
+        import av
+        import av.logging
+        av.logging.set_level(av.logging.WARNING)
+        self.erro: str | None = None
+        self._c = None
+        self._it = None
+        self._logs = av.logging.Capture()
+        try:
+            with self._logs:
+                self._abrir(av, url, transporte, timeout_s)
+        except Exception as e:
+            motivo = " | ".join(m.strip() for _n, _o, m in list(self._logs.logs)[-2:] if m.strip())
+            self.erro = _erro_curto(e) if not motivo else _erro_curto(Exception(motivo))
+            self.release()
+
+    def _abrir(self, av, url, transporte, timeout_s):
+        if True:
+            self._c = av.open(url, options={
+                "rtsp_transport": transporte, "timeout": str(int(timeout_s * 1_000_000)),
+                "fflags": "nobuffer", "flags": "low_delay", "max_delay": "500000", "allowed_media_types": "video",
+                # algumas câmeras baratas só conversam direito com o "jeito VLC"
+                "user_agent": "LibVLC/3.0.20 (LIVE555 Streaming Media v2016.11.28)",
+            }, timeout=(timeout_s, timeout_s))
+            v = self._c.streams.video[0]
+            v.thread_type = "AUTO"
+            self._it = self._c.decode(v)
+
+    def isOpened(self) -> bool:
+        return self._it is not None
+
+    def read(self):
+        if self._it is None:
+            return False, None
+        try:
+            return True, next(self._it).to_ndarray(format="bgr24")
+        except StopIteration:
+            self.erro = "a câmera encerrou o vídeo"
+        except Exception as e:
+            self.erro = _erro_curto(e)
+        return False, None
+
+    def set(self, *_a):
+        return False
+
+    def release(self) -> None:
+        try:
+            if self._c is not None:
+                self._c.close()
+        except Exception:
+            pass
+        self._c = None
+
+
+def _erro_curto(e: Exception) -> str:
+    msg = re.sub(r"rtsp://[^@\s']*@", "rtsp://", str(e))   # nunca mostra senha
+    nome = "" if type(e) is Exception else f"{type(e).__name__}: "
+    return f"{nome}{msg}"[:180]
+
+
+def _tem_av() -> bool:
+    try:
+        import av  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def abrir(url: str, timeout_ms: int = 8000, transporte: str = "tcp"):
+    if _tem_av():
+        return CapturaAV(url, transporte, timeout_ms / 1000)
     params = []
     if hasattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC"):
         params = [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, timeout_ms, cv2.CAP_PROP_READ_TIMEOUT_MSEC, timeout_ms]
-    cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG, params) if params else cv2.VideoCapture(url, cv2.CAP_FFMPEG)
+    with _TRAVA_ABRIR:
+        os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = f"rtsp_transport;{'udp' if transporte == 'udp' else 'tcp'}"
+        cap = cv2.VideoCapture(url, cv2.CAP_FFMPEG, params) if params else cv2.VideoCapture(url, cv2.CAP_FFMPEG)
     try:
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     except Exception:
@@ -138,22 +220,16 @@ CAMINHOS_COMUNS = [
 ]
 
 
-def _rtsp_pedido(ip: str, porta: int, url: str, cabecalhos: dict, timeout: float = 4) -> tuple[int, dict]:
-    linhas = [f"DESCRIBE {url} RTSP/1.0", "CSeq: 2", "Accept: application/sdp", "User-Agent: Hiperafarma-Monitoramento"]
-    linhas += [f"{k}: {v}" for k, v in cabecalhos.items()]
-    with socket.create_connection((ip, porta), timeout=timeout) as sk:
-        sk.settimeout(timeout)
-        sk.sendall(("\r\n".join(linhas) + "\r\n\r\n").encode())
-        dados = b""
-        while b"\r\n\r\n" not in dados and len(dados) < 16384:
-            parte = sk.recv(4096)
-            if not parte:
-                break
-            dados += parte
+def _rtsp_ler(sk) -> tuple[int, dict]:
+    dados = b""
+    while b"\r\n\r\n" not in dados and len(dados) < 16384:
+        parte = sk.recv(4096)
+        if not parte:
+            break
+        dados += parte
     texto = dados.decode("latin-1")
-    cab0 = {"_linha": texto.split("\r\n", 1)[0][:80]}
+    cab = {"_linha": texto.split("\r\n", 1)[0][:80]}
     m = re.match(r"RTSP/1\.\d\s+(\d{3})", texto)
-    cab = dict(cab0)
     for linha in texto.split("\r\n")[1:]:
         if ":" in linha:
             k, v = linha.split(":", 1)
@@ -161,10 +237,18 @@ def _rtsp_pedido(ip: str, porta: int, url: str, cabecalhos: dict, timeout: float
     return (int(m.group(1)) if m else 0), cab
 
 
+def _rtsp_enviar(sk, url: str, cseq: int, cabecalhos: dict) -> None:
+    linhas = [f"DESCRIBE {url} RTSP/1.0", f"CSeq: {cseq}", "Accept: application/sdp", "User-Agent: LibVLC/3.0.20 (LIVE555 Streaming Media v2016.11.28)"]
+    linhas += [f"{k}: {v}" for k, v in cabecalhos.items()]
+    sk.sendall(("\r\n".join(linhas) + "\r\n\r\n").encode())
+
+
 def rtsp_describe(c: dict, caminho: str | None = None, log: list | None = None) -> int:
-    """Código RTSP do caminho (200 ok, 401 senha, 404 caminho...). 0 = não respondeu direito."""
+    """Código RTSP do caminho (200 ok, 401 senha, 404 caminho...). 0 = não respondeu direito.
+    O pedido com senha vai na MESMA conexão (muitas câmeras só aceitam assim)."""
     alvo = c if caminho is None else {**c, "marca": "outro", "caminho": caminho}
     url_sem = f"rtsp://{c['ip']}:{int(c['porta'])}{caminho_video(alvo)}"
+
     def anotar(cod, cab, etapa):
         if log is not None:
             log.append({"caminho": caminho_video(alvo, esconder_senha=True), "etapa": etapa, "codigo": cod,
@@ -172,22 +256,31 @@ def rtsp_describe(c: dict, caminho: str | None = None, log: list | None = None) 
         return cod
 
     try:
-        cod, cab = _rtsp_pedido(c["ip"], c["porta"], url_sem, {})
-        if cod != 401:
-            return anotar(cod, cab, "sem senha")
-        aut = cab.get("www-authenticate", "")
-        usuario, senha = c.get("usuario", ""), c.get("senha", "")
-        if aut.lower().startswith("digest"):
-            campos = dict(re.findall(r'(\w+)="?([^",]*)"?', aut))
-            realm, nonce = campos.get("realm", ""), campos.get("nonce", "")
-            ha1 = hashlib.md5(f"{usuario}:{realm}:{senha}".encode()).hexdigest()
-            ha2 = hashlib.md5(f"DESCRIBE:{url_sem}".encode()).hexdigest()
-            resp = hashlib.md5(f"{ha1}:{nonce}:{ha2}".encode()).hexdigest()
-            hdr = f'Digest username="{usuario}", realm="{realm}", nonce="{nonce}", uri="{url_sem}", response="{resp}"'
-        else:
-            hdr = "Basic " + base64.b64encode(f"{usuario}:{senha}".encode()).decode()
-        cod, cab = _rtsp_pedido(c["ip"], c["porta"], url_sem, {"Authorization": hdr})
-        return anotar(cod, cab, "com senha")
+        with socket.create_connection((c["ip"], c["porta"]), timeout=4) as sk:
+            sk.settimeout(4)
+            _rtsp_enviar(sk, url_sem, 1, {})
+            cod, cab = _rtsp_ler(sk)
+            if cod != 401:
+                return anotar(cod, cab, "sem senha")
+            aut = cab.get("www-authenticate", "")
+            usuario, senha = c.get("usuario", ""), c.get("senha", "")
+            if aut.lower().startswith("digest"):
+                campos = dict(re.findall(r'(\w+)="?([^",]*)"?', aut))
+                realm, nonce = campos.get("realm", ""), campos.get("nonce", "")
+                ha1 = hashlib.md5(f"{usuario}:{realm}:{senha}".encode()).hexdigest()
+                ha2 = hashlib.md5(f"DESCRIBE:{url_sem}".encode()).hexdigest()
+                resp = hashlib.md5(f"{ha1}:{nonce}:{ha2}".encode()).hexdigest()
+                hdr = f'Digest username="{usuario}", realm="{realm}", nonce="{nonce}", uri="{url_sem}", response="{resp}"'
+            else:
+                hdr = "Basic " + base64.b64encode(f"{usuario}:{senha}".encode()).decode()
+            _rtsp_enviar(sk, url_sem, 2, {"Authorization": hdr})
+            cod, cab = _rtsp_ler(sk)
+            if cod == 0:  # câmera fechou a conexão: tenta numa nova
+                with socket.create_connection((c["ip"], c["porta"]), timeout=4) as sk2:
+                    sk2.settimeout(4)
+                    _rtsp_enviar(sk2, url_sem, 2, {"Authorization": hdr})
+                    cod, cab = _rtsp_ler(sk2)
+            return anotar(cod, cab, f"com senha ({'digest' if aut.lower().startswith('digest') else 'basic'})")
     except OSError as e:
         if log is not None:
             log.append({"caminho": caminho_video(alvo, esconder_senha=True), "etapa": "conexão", "codigo": 0,
@@ -259,28 +352,44 @@ def onvif_caminhos(c: dict, log: list | None = None) -> list[str]:
     return []
 
 
-def _abre_imagem(url: str, timeout_s: float) -> str | None:
+def _abre_imagem(url: str, timeout_s: float, transporte: str = "tcp", log: list | None = None, rotulo: str = "") -> str | None:
     """Resolução se conseguiu 1 quadro, None se não."""
-    res: dict = {}
+    res: dict = {"etapa": "não terminou a tempo"}
 
     def tentar():
-        cap = abrir(url, int(timeout_s * 1000) - 2000)
+        cap = abrir(url, int(timeout_s * 1000) - 2000, transporte)
         try:
             if not cap.isOpened():
+                res["etapa"] = getattr(cap, "erro", None) or "não abriu o vídeo"
                 return
+            res["etapa"] = "abriu, mas não chegou imagem"
             for _ in range(20):
                 lido, img = cap.read()
                 if lido and img is not None:
                     h, w = img.shape[:2]
                     res["r"] = f"{w}x{h}"
                     return
+            res["etapa"] = getattr(cap, "erro", None) or res["etapa"]
         finally:
             cap.release()
 
     t = threading.Thread(target=tentar, daemon=True)
     t.start()
     t.join(timeout_s)
+    if log is not None:
+        log.append({"caminho": rotulo, "etapa": f"imagem ({transporte.upper()})", "codigo": 200 if res.get("r") else 0,
+                    "resposta": res.get("r") or res["etapa"], "servidor": ""})
     return res.get("r")
+
+
+def _abre_qualquer(c: dict, timeout_s: float, log: list | None) -> tuple[str | None, str]:
+    """Tenta o transporte salvo e depois o outro. Devolve (resolução, transporte que funcionou)."""
+    primeiro = c.get("transporte") or "tcp"
+    for tr in (primeiro, "udp" if primeiro == "tcp" else "tcp"):
+        r = _abre_imagem(montar_url(c), timeout_s, tr, log, caminho_video(c, esconder_senha=True))
+        if r:
+            return r, tr
+    return None, primeiro
 
 
 def testar(c: dict, timeout_s: float = 12) -> dict:
@@ -288,11 +397,11 @@ def testar(c: dict, timeout_s: float = 12) -> dict:
     if not _porta_aberta(c["ip"], c["porta"]):
         return {"ok": False, "erro": f"Nada respondeu em {c['ip']}:{c['porta']}. Confira se a câmera está ligada, "
                                      "no mesmo Wi-Fi/roteador do notebook, o IP e a porta (quase sempre 554)."}
-    r = _abre_imagem(montar_url(c), timeout_s)
-    if r:
-        return {"ok": True, "resolucao": r}
-
     log: list = []
+    r, tr = _abre_qualquer(c, timeout_s, log)
+    if r:
+        return {"ok": True, "resolucao": r, **({"sugestao": {"transporte": tr}} if tr != (c.get("transporte") or "tcp") else {})}
+
     cod = rtsp_describe(c, log=log)
     if cod == 401:
         return {"ok": False, "motivo": "senha", "detalhes": log,
@@ -302,16 +411,29 @@ def testar(c: dict, timeout_s: float = 12) -> dict:
                 "erro": "Usuário, senha e caminho estão certos, mas a imagem não abriu. Tente a qualidade Leve "
                         "(ou, no app/NVR, mude o vídeo da câmera de H.265 para H.264)."}
 
+    if cod == 400:
+        # A câmera responde 400 quando a senha vai junto. Prova: manda uma senha errada de propósito.
+        # Se a resposta for igual, a câmera usa o 400 para "senha errada" (algumas Yoosee fazem isso).
+        cod_errada = rtsp_describe({**c, "senha": "senha-errada-de-teste-123"}, log=log)
+        if log:
+            log[-1]["etapa"] += " — senha errada de propósito"
+        if cod_errada == 400:
+            return {"ok": False, "motivo": "senha", "detalhes": log,
+                    "erro": "A câmera responde igual com a sua senha e com uma senha errada de propósito: "
+                            "ela NÃO está aceitando a senha digitada. Troque a senha em Conexão NVR no app "
+                            "(só letras e números, até 8 caracteres) e digite a nova aqui — no Editar, o campo "
+                            "senha em branco mantém a antiga."}
+
     def achou(caminho: str, origem: str) -> dict:
-        sug = {"marca": "outro", "caminho": caminho}
         mostra = caminho.split("&password")[0]
-        r = _abre_imagem(montar_url({**c, "marca": "outro", "caminho": caminho}), timeout_s)
+        r, tr = _abre_qualquer({**c, "marca": "outro", "caminho": caminho}, timeout_s, log)
+        sug = {"marca": "outro", "caminho": caminho, "transporte": tr}
         if r:
             return {"ok": True, "resolucao": r, "sugestao": sug,
                     "aviso": f"Achei o caminho certo ({mostra}, {origem}) e já ajustei. É só salvar."}
         return {"ok": False, "motivo": "formato", "sugestao": sug, "detalhes": log,
-                "erro": f"Achei o caminho ({mostra}, {origem}), mas a imagem não abriu. Tente de novo; "
-                        "se continuar, no app/NVR mude o vídeo da câmera de H.265 para H.264."}
+                "erro": f"Achei o caminho ({mostra}, {origem}) e a senha está certa, mas a imagem não abriu (testei TCP e UDP). "
+                        "Abra “Detalhes técnicos” e me mande um print."}
 
     # 1) pergunta pra própria câmera (ONVIF)
     onvif = onvif_caminhos(c, log)
@@ -397,7 +519,7 @@ class Cadastro:
         """O que o navegador pode ver (sem senha)."""
         return {"id": c["id"], "chave": c["id"], "nome": c["nome"], "marca": c["marca"], "ip": c["ip"], "porta": c["porta"],
                 "usuario": c["usuario"], "canal": c["canal"], "fluxo": c["fluxo"], "caminho": c.get("caminho", ""),
-                "endereco": montar_url(c, esconder_senha=True), "rede": True}
+                "transporte": c.get("transporte", "tcp"), "endereco": montar_url(c, esconder_senha=True), "rede": True}
 
     def adicionar(self, c: dict) -> dict:
         with self._trava:
