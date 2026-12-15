@@ -155,6 +155,23 @@ export default function CameraRede({ camera, marcas, onFechar, onSalvo, onBloque
           {teste.ok ? (teste.aviso ? `Conectou! Imagem ${teste.resolucao}. ${teste.aviso}` : `Conectou! Imagem ${teste.resolucao}. Agora é só salvar.`) : teste.erro}
         </p>
       ) : null}
+      {teste?.detalhes?.length ? (
+        <details style={{ marginTop: 8 }}>
+          <summary style={{ fontSize: 12.5, color: K.textoSec, cursor: "pointer" }}>Detalhes técnicos (sem senha)</summary>
+          <table style={{ marginTop: 6, borderCollapse: "collapse", fontSize: 11.5, fontFamily: "monospace", width: "100%" }}>
+            <tbody>
+              {teste.detalhes.map((d, i) => (
+                <tr key={i} style={{ borderBottom: `1px solid ${K.fundo}` }}>
+                  <td style={{ padding: "3px 6px", wordBreak: "break-all" }}>{d.caminho}</td>
+                  <td style={{ padding: "3px 6px", whiteSpace: "nowrap" }}>{d.etapa}</td>
+                  <td style={{ padding: "3px 6px", whiteSpace: "nowrap" }}>{d.resposta || d.codigo}</td>
+                  <td style={{ padding: "3px 6px" }}>{d.servidor}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      ) : null}
       {erro ? <p role="alert" style={{ margin: "12px 0 0", fontSize: 13, color: K.vermelho }}>{erro}</p> : null}
 
       <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>

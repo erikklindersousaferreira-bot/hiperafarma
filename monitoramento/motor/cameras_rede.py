@@ -151,8 +151,9 @@ def _rtsp_pedido(ip: str, porta: int, url: str, cabecalhos: dict, timeout: float
                 break
             dados += parte
     texto = dados.decode("latin-1")
+    cab0 = {"_linha": texto.split("\r\n", 1)[0][:80]}
     m = re.match(r"RTSP/1\.\d\s+(\d{3})", texto)
-    cab = {}
+    cab = dict(cab0)
     for linha in texto.split("\r\n")[1:]:
         if ":" in linha:
             k, v = linha.split(":", 1)
@@ -160,14 +161,20 @@ def _rtsp_pedido(ip: str, porta: int, url: str, cabecalhos: dict, timeout: float
     return (int(m.group(1)) if m else 0), cab
 
 
-def rtsp_describe(c: dict, caminho: str | None = None) -> int:
+def rtsp_describe(c: dict, caminho: str | None = None, log: list | None = None) -> int:
     """Código RTSP do caminho (200 ok, 401 senha, 404 caminho...). 0 = não respondeu direito."""
     alvo = c if caminho is None else {**c, "marca": "outro", "caminho": caminho}
     url_sem = f"rtsp://{c['ip']}:{int(c['porta'])}{caminho_video(alvo)}"
+    def anotar(cod, cab, etapa):
+        if log is not None:
+            log.append({"caminho": caminho_video(alvo, esconder_senha=True), "etapa": etapa, "codigo": cod,
+                        "resposta": (cab or {}).get("_linha", ""), "servidor": (cab or {}).get("server", "")})
+        return cod
+
     try:
         cod, cab = _rtsp_pedido(c["ip"], c["porta"], url_sem, {})
         if cod != 401:
-            return cod
+            return anotar(cod, cab, "sem senha")
         aut = cab.get("www-authenticate", "")
         usuario, senha = c.get("usuario", ""), c.get("senha", "")
         if aut.lower().startswith("digest"):
@@ -179,10 +186,77 @@ def rtsp_describe(c: dict, caminho: str | None = None) -> int:
             hdr = f'Digest username="{usuario}", realm="{realm}", nonce="{nonce}", uri="{url_sem}", response="{resp}"'
         else:
             hdr = "Basic " + base64.b64encode(f"{usuario}:{senha}".encode()).decode()
-        cod, _ = _rtsp_pedido(c["ip"], c["porta"], url_sem, {"Authorization": hdr})
-        return cod
-    except OSError:
+        cod, cab = _rtsp_pedido(c["ip"], c["porta"], url_sem, {"Authorization": hdr})
+        return anotar(cod, cab, "com senha")
+    except OSError as e:
+        if log is not None:
+            log.append({"caminho": caminho_video(alvo, esconder_senha=True), "etapa": "conexão", "codigo": 0,
+                        "resposta": type(e).__name__, "servidor": ""})
         return 0
+
+
+# ---- ONVIF: pergunta pra própria câmera qual é o endereço do vídeo ---------------------------
+def _onvif_post(url: str, corpo: str, usuario: str, senha: str, timeout: float = 4) -> str:
+    import datetime
+    import urllib.request
+    nonce = os.urandom(16)
+    criado = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    digest = base64.b64encode(hashlib.sha1(nonce + criado.encode() + senha.encode()).digest()).decode()
+    seg = (f'<s:Header><Security s:mustUnderstand="1" xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd">'
+           f'<UsernameToken><Username>{usuario}</Username>'
+           f'<Password Type="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest">{digest}</Password>'
+           f'<Nonce EncodingType="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary">{base64.b64encode(nonce).decode()}</Nonce>'
+           f'<Created xmlns="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">{criado}</Created>'
+           f'</UsernameToken></Security></s:Header>')
+    xml = f'<?xml version="1.0" encoding="UTF-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">{seg}<s:Body>{corpo}</s:Body></s:Envelope>'
+    req = urllib.request.Request(url, data=xml.encode(), headers={"Content-Type": "application/soap+xml; charset=utf-8"})
+    abridor = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # rede local: nunca pelo proxy
+    try:
+        with abridor.open(req, timeout=timeout) as r:
+            return r.read().decode("utf-8", "replace")
+    except Exception as e:  # HTTPError também traz corpo (ex.: NotAuthorized)
+        corpo_erro = getattr(e, "read", None)
+        return corpo_erro().decode("utf-8", "replace") if corpo_erro else ""
+
+
+ONVIF_PORTAS = (5000, 80, 8899, 8080, 2020, 8000, 6688)
+
+
+def onvif_caminhos(c: dict, log: list | None = None) -> list[str]:
+    """Pergunta à câmera (ONVIF) os endereços RTSP. Devolve caminhos (ex.: /onvif1). Vazio se não deu."""
+    usuario, senha = c.get("usuario", ""), c.get("senha", "")
+    for porta in ONVIF_PORTAS:
+        if not _porta_aberta(c["ip"], porta, 0.8):
+            continue
+        base = f"http://{c['ip']}:{porta}/onvif/device_service"
+        cap = _onvif_post(base, '<GetCapabilities xmlns="http://www.onvif.org/ver10/device/wsdl"><Category>Media</Category></GetCapabilities>', usuario, senha)
+        if log is not None:
+            log.append({"caminho": f"ONVIF :{porta}", "etapa": "capacidades", "codigo": 200 if "XAddr" in cap else 0,
+                        "resposta": "NotAuthorized" if "NotAuthorized" in cap else ("ok" if "XAddr" in cap else (cap[:60] or "sem resposta")), "servidor": ""})
+        if "NotAuthorized" in cap:
+            return ["__senha__"]
+        m = re.search(r"<[^>]*Media>.*?<[^>]*XAddr>([^<]+)<", cap, re.S)
+        if not m:
+            continue
+        media = m.group(1).strip()
+        media = re.sub(r"^http://[^/]+", f"http://{c['ip']}:{porta}", media)   # alguns devolvem IP errado
+        perf = _onvif_post(media, '<GetProfiles xmlns="http://www.onvif.org/ver10/media/wsdl"/>', usuario, senha)
+        tokens = re.findall(r'<[^>]*Profiles[^>]*token="([^"]+)"', perf)
+        caminhos = []
+        for tk in tokens[:4]:
+            uri = _onvif_post(media, f'<GetStreamUri xmlns="http://www.onvif.org/ver10/media/wsdl"><StreamSetup>'
+                                     f'<Stream xmlns="http://www.onvif.org/ver10/schema">RTP-Unicast</Stream>'
+                                     f'<Transport xmlns="http://www.onvif.org/ver10/schema"><Protocol>RTSP</Protocol></Transport>'
+                                     f'</StreamSetup><ProfileToken>{tk}</ProfileToken></GetStreamUri>', usuario, senha)
+            mu = re.search(r"<[^>]*Uri>\s*rtsp://[^/]+(/[^<]*)<", uri)
+            if mu:
+                caminhos.append(mu.group(1).replace("&amp;", "&").strip())
+        if log is not None:
+            log.append({"caminho": f"ONVIF :{porta}", "etapa": "endereços", "codigo": 200 if caminhos else 0,
+                        "resposta": ", ".join(cm.split("?")[0] for cm in caminhos) or "nenhum", "servidor": ""})
+        if caminhos:
+            return caminhos
+    return []
 
 
 def _abre_imagem(url: str, timeout_s: float) -> str | None:
@@ -218,36 +292,53 @@ def testar(c: dict, timeout_s: float = 12) -> dict:
     if r:
         return {"ok": True, "resolucao": r}
 
-    cod = rtsp_describe(c)
+    log: list = []
+    cod = rtsp_describe(c, log=log)
     if cod == 401:
-        return {"ok": False, "motivo": "senha",
+        return {"ok": False, "motivo": "senha", "detalhes": log,
                 "erro": "A câmera recusou o usuário ou a senha. O caminho está certo — confira só usuário e senha."}
     if cod == 200:
-        return {"ok": False, "motivo": "formato",
+        return {"ok": False, "motivo": "formato", "detalhes": log,
                 "erro": "Usuário, senha e caminho estão certos, mas a imagem não abriu. Tente a qualidade Leve "
                         "(ou, no app/NVR, mude o vídeo da câmera de H.265 para H.264)."}
 
-    # caminho errado (404/400/sem resposta): testa os caminhos mais comuns com o mesmo usuário e senha
+    def achou(caminho: str, origem: str) -> dict:
+        sug = {"marca": "outro", "caminho": caminho}
+        mostra = caminho.split("&password")[0]
+        r = _abre_imagem(montar_url({**c, "marca": "outro", "caminho": caminho}), timeout_s)
+        if r:
+            return {"ok": True, "resolucao": r, "sugestao": sug,
+                    "aviso": f"Achei o caminho certo ({mostra}, {origem}) e já ajustei. É só salvar."}
+        return {"ok": False, "motivo": "formato", "sugestao": sug, "detalhes": log,
+                "erro": f"Achei o caminho ({mostra}, {origem}), mas a imagem não abriu. Tente de novo; "
+                        "se continuar, no app/NVR mude o vídeo da câmera de H.265 para H.264."}
+
+    # 1) pergunta pra própria câmera (ONVIF)
+    onvif = onvif_caminhos(c, log)
+    if onvif == ["__senha__"]:
+        return {"ok": False, "motivo": "senha", "detalhes": log,
+                "erro": "A câmera recusou o usuário ou a senha (confirmado pelo ONVIF). Confira a senha do administrador no app."}
+    for caminho in onvif:
+        res = achou(caminho, "informado pela câmera")
+        if res["ok"]:
+            return res
+    if onvif:
+        return achou(onvif[0], "informado pela câmera")
+
+    # 2) caminhos mais comuns com o mesmo usuário e senha
     recusou_senha = False
     for caminho in CAMINHOS_COMUNS:
-        cod = rtsp_describe(c, caminho)
+        cod = rtsp_describe(c, caminho, log)
         if cod == 401:
             recusou_senha = True
         if cod == 200:
-            r = _abre_imagem(montar_url({**c, "marca": "outro", "caminho": caminho}), timeout_s)
-            sug = {"marca": "outro", "caminho": caminho}
-            mostra = caminho.split("&password")[0]
-            if r:
-                return {"ok": True, "resolucao": r, "sugestao": sug,
-                        "aviso": f"Achei o caminho certo ({mostra}) e já ajustei. É só salvar."}
-            return {"ok": False, "motivo": "formato", "sugestao": sug,
-                    "erro": f"Achei o caminho ({mostra}) e a senha está certa, mas a imagem não abriu. Tente de novo; "
-                            "se continuar, no app/NVR mude o vídeo da câmera de H.265 para H.264."}
+            return achou(caminho, "caminho comum")
     if recusou_senha:
-        return {"ok": False, "motivo": "senha", "erro": "A câmera existe, mas recusou o usuário ou a senha. Confira usuário e senha."}
-    return {"ok": False, "motivo": "caminho",
-            "erro": "A câmera respondeu, mas não achei o caminho do vídeo. Confira a marca escolhida; se for Yoosee, "
-                    "veja se a opção de visualização no NVR/ONVIF está ligada no app."}
+        return {"ok": False, "motivo": "senha", "detalhes": log,
+                "erro": "A câmera existe, mas recusou o usuário ou a senha. Confira usuário e senha."}
+    return {"ok": False, "motivo": "caminho", "detalhes": log,
+            "erro": "A câmera respondeu, mas não entregou vídeo em nenhum caminho conhecido. "
+                    "Abra “Detalhes técnicos” abaixo e me mande um print."}
 
 
 def procurar(timeout: float = 0.35) -> list[dict]:
