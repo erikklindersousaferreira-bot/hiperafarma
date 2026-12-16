@@ -13,6 +13,7 @@ const CAMADAS = [
   { id: "numeros", label: "Números" },
   { id: "roupas", label: "Roupas" },
   { id: "trilhas", label: "Trilhas" },
+  { id: "objetos", label: "Bolsas" },
 ];
 const TIPO_EVENTO = {
   novo: { txt: "entrou na imagem", cor: K.verde },
@@ -26,6 +27,9 @@ const TIPO_EVENTO = {
   chegou_atendimento: { txt: "chegou ao atendimento", cor: "#2563EB" },
   chegou_fila: { txt: "entrou na fila", cor: "#7C3AED" },
   atendente: { txt: "é atendente", cor: "#0891B2" },
+  atendido: { txt: "foi atendido", cor: "#0891B2" },
+  compra: { txt: "compra provável", cor: "#16A34A" },
+  verificar: { txt: "saiu com objeto sem passar no caixa", cor: "#B45309" },
 };
 const COR_ATENDENTE = "#94A3B8";
 const nomePessoa = (p) => `${p.atendente ? "Atendente" : "Cliente"} ${num(p.cliente)}`;
@@ -44,7 +48,7 @@ export default function AoVivo({ onBloqueado }) {
   const [eventos, setEventos] = useState([]);
   const [conexao, setConexao] = useState("desconectado");
   const [modo, setModo] = useState("ia");               // ia | original
-  const [camadas, setCamadas] = useState({ zonas: true, caixas: true, numeros: true, roupas: true, trilhas: true });
+  const [camadas, setCamadas] = useState({ zonas: true, caixas: true, numeros: true, roupas: true, trilhas: true, objetos: true });
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
   const opcoes = useRef({ modo, camadas });
@@ -82,6 +86,20 @@ export default function AoVivo({ onBloqueado }) {
     const W = cv.width, H = cv.height;
     const esc = Math.max(1, W / 960);
     if (cm.zonas && m.zonas?.length) desenharZonas(ctx, m.zonas, W, H, esc);
+    if (cm.objetos && m.objetos?.length) {
+      ctx.save();
+      ctx.strokeStyle = "#F97316"; ctx.lineWidth = 2 * esc; ctx.setLineDash([5 * esc, 3 * esc]);
+      ctx.font = `700 ${11 * esc}px Inter, sans-serif`;
+      for (const o of m.objetos) {
+        const [x1, y1, x2, y2] = [o.caixa[0] * W, o.caixa[1] * H, o.caixa[2] * W, o.caixa[3] * H];
+        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+        ctx.fillStyle = "rgba(249,115,22,0.9)";
+        const larg = ctx.measureText(o.nome).width + 8 * esc;
+        ctx.fillRect(x1, y2, larg, 15 * esc);
+        ctx.fillStyle = "#fff"; ctx.fillText(o.nome, x1 + 4 * esc, y2 + 11 * esc);
+      }
+      ctx.restore();
+    }
     for (const p of m.pessoas) {
       const cor = p.atendente ? COR_ATENDENTE : corCliente(p.cliente);
       const [x1, y1, x2, y2] = [p.caixa[0] * W, p.caixa[1] * H, p.caixa[2] * W, p.caixa[3] * H];
@@ -268,6 +286,7 @@ export default function AoVivo({ onBloqueado }) {
             <Contador t="No caixa" v={quadro.contadores.no_caixa_agora} />
             <Contador t="Passaram no caixa" v={quadro.contadores.passaram_caixa} />
             <Contador t="Atendentes" v={quadro.contadores.atendentes_na_imagem} />
+            <Contador t="Compras prováveis" v={quadro.contadores.compras_provaveis} destaque />
             {!quadro.zonas?.length ? <span style={{ alignSelf: "center", fontSize: 12.5, color: "#92400E" }}>Sem zonas: marque a porta e o caixa na aba Zonas.</span> : null}
           </div>
         ) : null}
@@ -320,6 +339,8 @@ export default function AoVivo({ onBloqueado }) {
                 <span style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 700, fontSize: 13 }}>
                   {nomePessoa(p)}
                   {p.na_loja ? <Etiqueta cor={K.verde}>na loja</Etiqueta> : null}
+                  {p.atendido ? <Etiqueta cor="#0891B2">atendido</Etiqueta> : null}
+                  {p.objeto ? <Etiqueta cor="#F97316">{p.objeto}</Etiqueta> : null}
                   {(p.zonas || []).map((z) => <Etiqueta key={z} cor={K.azulClaro}>{z}</Etiqueta>)}
                 </span>
                 <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: K.textoSec }}>

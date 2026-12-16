@@ -47,6 +47,11 @@ PADRAO = {
     "uniforme_cores": [],
     # segundos na área do balcão para considerar a pessoa atendente
     "balcao_min_s": 20,
+    # compra provável: segundos mínimos no caixa (ou no atendimento) e perto de um atendente
+    "venda_caixa_min_s": 5,
+    "interacao_min_s": 2,
+    # confiança mínima pra bolsa/sacola/mochila
+    "confianca_objeto": 0.3,
     # retenção dos registros de teste no SQLite (dias)
     "retencao_dias": 7,
     # unidade desta fase: nunca uma farmácia real

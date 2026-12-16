@@ -46,6 +46,7 @@ export const rotulo = { fontSize: 11, fontWeight: 600, color: K.textoTer, textTr
 // Zonas marcadas na imagem
 export const TIPOS_ZONA = {
   porta: { label: "Porta", dica: "Linha: quem atravessa entra ou sai da loja", cor: "#F5A800" },
+  porta_area: { label: "Área da porta", dica: "Beirada da imagem por onde a pessoa aparece ao entrar e some ao sair", cor: "#F97316" },
   caixa: { label: "Caixa", dica: "Área onde o cliente paga", cor: "#16A34A" },
   atendimento: { label: "Atendimento", dica: "Frente do balcão, lado do cliente", cor: "#2563EB" },
   fila: { label: "Fila", dica: "Onde o cliente espera", cor: "#7C3AED" },

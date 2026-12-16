@@ -105,6 +105,15 @@ class Banco:
         self.con.execute("pragma journal_mode=wal")
         self.con.executescript(ESQUEMA)
         self._trava = threading.Lock()
+        self._colunas_novas()
+
+    def _colunas_novas(self) -> None:
+        """Atualiza bancos antigos SÓ acrescentando colunas (nada é apagado)."""
+        existentes = {r[1] for r in self.con.execute("pragma table_info(visitas)").fetchall()}
+        for nome, tipo in (("venda", "text"), ("venda_motivo", "text"), ("interacao_s", "real not null default 0"),
+                           ("obj_entrada", "text"), ("obj_saida", "text")):
+            if nome not in existentes:
+                self.con.execute(f"alter table visitas add column {nome} {tipo}")
 
     def _x(self, sql, args=()):
         with self._trava:
@@ -176,15 +185,18 @@ class Banco:
         r = v.resumo(time.time())
         dados = (r["entrada"], r["saida"], r["status"], r["motivo"], r["tipo"], int(r["passou_caixa"]),
                  int(r["passou_atendimento"]), int(r["passou_fila"]), r["tempo_caixa_s"], r["tempo_atendimento_s"],
-                 r["tempo_fila_s"], json.dumps(r["linha_do_tempo"], ensure_ascii=False), time.time())
+                 r["tempo_fila_s"], json.dumps(r["linha_do_tempo"], ensure_ascii=False), time.time(),
+                 r["venda"], r["venda_motivo"], r["interacao_s"], r["obj_entrada"], r["obj_saida"])
         if v.id_banco is None:
             v.id_banco = self._x(
                 """insert into visitas (entrada, saida, status, motivo, tipo, passou_caixa, passou_atendimento, passou_fila,
-                   t_caixa, t_atendimento, t_fila, linha_do_tempo, atualizado_em, sessao_id, numero, cliente)
-                   values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", dados + (sessao_id, v.numero, v.cliente)).lastrowid
+                   t_caixa, t_atendimento, t_fila, linha_do_tempo, atualizado_em, venda, venda_motivo, interacao_s,
+                   obj_entrada, obj_saida, sessao_id, numero, cliente)
+                   values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", dados + (sessao_id, v.numero, v.cliente)).lastrowid
         else:
             self._x("""update visitas set entrada=?, saida=?, status=?, motivo=?, tipo=?, passou_caixa=?, passou_atendimento=?,
-                       passou_fila=?, t_caixa=?, t_atendimento=?, t_fila=?, linha_do_tempo=?, atualizado_em=? where id=?""",
+                       passou_fila=?, t_caixa=?, t_atendimento=?, t_fila=?, linha_do_tempo=?, atualizado_em=?, venda=?,
+                       venda_motivo=?, interacao_s=?, obj_entrada=?, obj_saida=? where id=?""",
                     dados + (v.id_banco,))
 
     def fechar_visitas_abertas(self, sessao_id: int) -> None:
@@ -194,7 +206,8 @@ class Banco:
 
     def visitas(self, desde: float, ate: float, status: str | None = None, incluir_atendentes=False, limite=300) -> list[dict]:
         sql = """select id, sessao_id, numero, cliente, entrada, saida, status, motivo, tipo, passou_caixa, passou_atendimento,
-                 passou_fila, t_caixa, t_atendimento, t_fila from visitas where coalesce(entrada, saida) between ? and ?"""
+                 passou_fila, t_caixa, t_atendimento, t_fila, venda, venda_motivo, interacao_s, obj_entrada, obj_saida
+                 from visitas where coalesce(entrada, saida) between ? and ?"""
         args: list = [desde, ate]
         if status:
             sql += " and status = ?"
@@ -204,7 +217,8 @@ class Banco:
         sql += " order by coalesce(entrada, saida) desc limit ?"
         args.append(limite)
         cols = ["id", "sessao_id", "numero", "cliente", "entrada", "saida", "status", "motivo", "tipo", "passou_caixa",
-                "passou_atendimento", "passou_fila", "t_caixa", "t_atendimento", "t_fila"]
+                "passou_atendimento", "passou_fila", "t_caixa", "t_atendimento", "t_fila", "venda", "venda_motivo",
+                "interacao_s", "obj_entrada", "obj_saida"]
         out = []
         for r in self._x(sql, args).fetchall():
             d = dict(zip(cols, r))

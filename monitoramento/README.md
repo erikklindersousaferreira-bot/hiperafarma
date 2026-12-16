@@ -108,6 +108,21 @@ Trocar a senha: `monitoramento\trocar-senha.bat` (derruba quem estiver com o mó
 - **Na dúvida, não chuta**: se a roupa bate com mais de uma pessoa perdida (ex.: duas camisas iguais), registra **inconclusivo** e dá um número novo.
 - "Sumiu da imagem" **não** quer dizer "saiu da loja": saída só conta atravessando a linha da porta.
 
+### Área da porta (quando a porta fica na beirada da imagem)
+
+Na aba **Zonas** → **Área da porta**: marque a faixa da beirada por onde a pessoa **aparece** ao entrar (e some ao sair). Quem aparece ali e vai pra dentro da loja (fica 1 s fora da área) = **entrada**; quem estava lá dentro e some **dentro dessa área** = **saída**. Quem só passa na calçada/vidro sem entrar não conta. Dá pra usar junto com a linha da porta (não conta dobrado).
+
+### Compra provável (estimativa, nunca "venda confirmada")
+
+| Sinal na visita concluída | Resultado |
+|---|---|
+| Passou pelo menos 5 s no caixa, ou ficou 2 s perto de um atendente | **Compra provável** |
+| + saiu com bolsa/sacola que não tinha ao entrar | Compra provável (motivo mostra a sacola) |
+| Saiu com bolsa/sacola nova **sem** passar no caixa nem ser atendido | **Conferir** |
+| Nenhum sinal | **Sem sinal** |
+
+A sacola vem do modelo genérico (classe "bolsa"): ele pega bolsa e algumas sacolas, mas **não** pega caixinha de remédio na mão. Para isso será preciso treinar um modelo com fotos da loja. Os tempos mínimos ficam em `dados/config.json` (`venda_caixa_min_s`, `interacao_min_s`, `confianca_objeto`).
+
 ### Visitas (regras, sem chute)
 
 | Situação | Como fica |
@@ -124,7 +139,7 @@ Permanência média/mediana usa **só visitas concluídas**. Tempos de caixa/ate
 
 ## Testes
 
-`monitoramento\rodar-testes.bat` roda 37 testes automáticos:
+`monitoramento\rodar-testes.bat` roda 47 testes automáticos:
 
 - **Rastreamento**: pessoa andando ganha um número só; duas pessoas se cruzando mantêm os números; escondida por 2 s recupera; virar de costas mantém; duas roupas iguais viram inconclusivo; ruído de 1 quadro é descartado; quem sai é encerrado.
 - **Segurança**: hash, trava por tentativas (inclusive depois de reiniciar), bloqueio por inatividade, troca de senha derruba sessões.

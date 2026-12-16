@@ -20,7 +20,7 @@ from .analise import Analise
 from .aparencia import extrair
 from .banco import Banco
 from .camera import Captura
-from .detector import Detector
+from .detector import CLASSES_OBJETOS, PESSOA, Detector
 from .rastreador import Entrada, Rastreador
 from .zonas import Zona
 
@@ -64,12 +64,10 @@ class Pipeline:
         self._visto: dict[int, float] = {}
 
     def _nova_analise(self) -> Analise:
-        cfg_at = {"uniforme_cores": self.cfg.get("uniforme_cores", []), "balcao_min_s": self.cfg.get("balcao_min_s", 20)}
-
         def registrar(_tipo, visita):
             if self.sessao_id is not None:
                 self.banco.salvar_visita(self.sessao_id, visita)
-        return Analise(cfg_at, registrar=registrar)
+        return Analise(self.cfg, registrar=registrar)   # mesma config: mudanças valem na hora
 
     def _parede(self, t_rel: float) -> float:
         return self._parede0 + t_rel
@@ -155,8 +153,14 @@ class Pipeline:
                 pessoas = []
                 if self.estado == "rodando":
                     t_inf = time.perf_counter()
-                    dets = self.detector.detectar(img, conf_min=min(conf, self.rastreador.p.conf_baixa + 0.05))
+                    todas = self.detector.detectar(img, conf_min=min(conf, self.rastreador.p.conf_baixa + 0.05),
+                                                   classes=(PESSOA, *CLASSES_OBJETOS))
                     self.metricas.inferencia_ms = (time.perf_counter() - t_inf) * 1000
+                    dets = [d for d in todas if d.classe == PESSOA]
+                    conf_obj = float(self.cfg.get("confianca_objeto", 0.3))
+                    objetos = [{"nome": CLASSES_OBJETOS[d.classe], "confianca": round(float(d.confianca), 2),
+                                "caixa": (float(d.caixa[0]) / w, float(d.caixa[1]) / h, float(d.caixa[2]) / w, float(d.caixa[3]) / h)}
+                               for d in todas if d.classe in CLASSES_OBJETOS and d.confianca >= conf_obj]
                     z = self.analise.zonas
                     # áreas "ignorar" (TV, cartaz, espelho, rua): a pessoa nem entra no rastreamento
                     dets = [d for d in dets if not z.ignorado(((d.caixa[0] + d.caixa[2]) / 2 / w, d.caixa[3] / h))]
@@ -167,8 +171,9 @@ class Pipeline:
                     self.analise.atualizar([{
                         "cliente": tr.cliente,
                         "pe": ((float(tr.caixa()[0]) + float(tr.caixa()[2])) / 2 / w, float(tr.caixa()[3]) / h),
+                        "caixa": (float(tr.caixa()[0]) / w, float(tr.caixa()[1]) / h, float(tr.caixa()[2]) / w, float(tr.caixa()[3]) / h),
                         "camisa": tr.cor_camisa,
-                    } for tr in ativos], w, h, agora_p)
+                    } for tr in ativos], w, h, agora_p, objetos)
                     for tr in ativos:
                         self._visto[tr.cliente] = agora_p
                     self._registrar_eventos()
@@ -189,7 +194,10 @@ class Pipeline:
                             "motivo_atendente": ep.get("motivo_atendente", ""),
                             "zonas": ep.get("zonas", []),
                             "na_loja": ep.get("na_loja", False),
+                            "objeto": ep.get("objeto"),
+                            "atendido": ep.get("atendido", False),
                         })
+                    self._objetos_quadro = [{**o, "caixa": [round(v, 4) for v in o["caixa"]]} for o in objetos]
                     janela_n += 1
                     agora = time.monotonic()
                     if agora - janela_t >= 1.0:
@@ -216,6 +224,7 @@ class Pipeline:
                     "fps_ia": round(self.metricas.fps_ia, 1),
                     "latencia_ms": round(self.metricas.latencia_ms),
                     "pessoas": pessoas,
+                    "objetos": getattr(self, "_objetos_quadro", []) if self.estado == "rodando" else [],
                     "contadores": self.analise.contadores(),
                     "zonas": [{"id": zz.id, "tipo": zz.tipo, "nome": zz.nome, "cor": zz.cor, "pontos": zz.pontos,
                                "lado_dentro": zz.lado_dentro} for zz in self.analise.zonas.zonas if zz.ativa],

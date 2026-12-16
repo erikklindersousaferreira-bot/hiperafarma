@@ -1,26 +1,39 @@
 """
-Visitas, atendentes e indicadores — em cima do rastreamento e das zonas.
+Visitas, atendentes, compra provável e indicadores — em cima do rastreamento e das zonas.
 
 Regras (sem chute):
-  - VISITA começa quando um cliente atravessa a porta para dentro e termina quando atravessa pra fora.
-  - Sumiu da imagem NÃO é saída. Se o rastreamento acaba sem passar pela porta: visita INCONCLUSIVA.
-  - Saída pela porta de alguém sem entrada registrada (ex.: ganhou número novo lá dentro): conta a
-    saída, mas a visita fica INCONCLUSIVA ("saída sem entrada identificada").
-  - ATENDENTE: usa a cor do uniforme (na maior parte do tempo) OU ficou tempo suficiente na área do
-    balcão. Atendente não abre visita e, se já tinha uma aberta, ela sai da conta dos clientes.
-    Dá para corrigir na mão no painel (Marcar como atendente / cliente).
-  - Os tempos (caixa, atendimento, fila) somam todas as passagens daquela visita.
+  ENTRADA / SAÍDA
+  - Linha da PORTA: atravessou pra dentro = entrada; pra fora = saída.
+  - ÁREA DA PORTA (porta na beirada da imagem, onde a pessoa já "nasce" lá dentro):
+      apareceu na área da porta e depois ficou >= 1 s fora dela (lá dentro da loja) = entrada;
+      esteve lá dentro e sumiu estando na área da porta = saída.
+  - Sumiu em qualquer outro lugar NÃO é saída: a visita fica INCONCLUSIVA.
+  - Saída sem entrada registrada: conta a saída, visita INCONCLUSIVA.
+  ATENDENTE
+  - Cor do uniforme (na maior parte do tempo) OU tempo na área do balcão; ou marcado no painel.
+    Atendente não abre visita nem entra nos números.
+  COMPRA PROVÁVEL (sempre estimativa, nunca "venda confirmada")
+  - Sinais da visita: passou no caixa (tempo mínimo), foi atendido (ficou perto de um atendente),
+    saiu com bolsa/sacola que não tinha ao entrar.
+  - Concluída + (caixa ou atendimento)                       -> "provavel"
+  - Concluída + saiu com objeto novo, sem caixa/atendimento  -> "verificar"
+  - Concluída sem nenhum sinal                               -> "sem_sinal"
+  - Inconclusiva                                             -> sem avaliação
 """
 from __future__ import annotations
 
+import math
 import statistics
 import time
 from collections import Counter, deque
 from dataclasses import dataclass, field
 
-from .zonas import MotorZonas, Ocorrencia
+from .zonas import MotorZonas, Ocorrencia, dentro_poligono
 
 NOMES_ZONA = {"caixa": "caixa", "atendimento": "atendimento", "fila": "fila", "balcao": "balcão"}
+FORA_DA_PORTA_S = 1.0       # tempo fora da área da porta pra contar entrada
+JANELA_OBJ_ENTRADA_S = 3.0  # olha se já tinha bolsa/sacola nos primeiros segundos
+JANELA_OBJ_SAIDA_S = 4.0    # e nos últimos segundos antes de sair
 
 
 @dataclass
@@ -36,6 +49,12 @@ class Visita:
     passou: set = field(default_factory=set)
     linha_do_tempo: list = field(default_factory=list)
     id_banco: int | None = None
+    interacao_s: float = 0.0
+    atendido_avisado: bool = False
+    obj_entrada: str | None = None
+    obj_saida: str | None = None
+    venda: str | None = None            # provavel | verificar | sem_sinal | None
+    venda_motivo: str = ""
 
     def permanencia(self, agora: float) -> float | None:
         if self.entrada is None:
@@ -51,6 +70,8 @@ class Visita:
             "passou_fila": "fila" in self.passou,
             "tempo_caixa_s": round(self.tempos["caixa"], 1), "tempo_atendimento_s": round(self.tempos["atendimento"], 1),
             "tempo_fila_s": round(self.tempos["fila"], 1),
+            "interacao_s": round(self.interacao_s, 1), "obj_entrada": self.obj_entrada, "obj_saida": self.obj_saida,
+            "venda": self.venda, "venda_motivo": self.venda_motivo,
             "linha_do_tempo": self.linha_do_tempo,
         }
 
@@ -66,13 +87,23 @@ class Pessoa:
     manual: str | None = None            # "atendente" | "cliente" (correção na mão)
     visita: Visita | None = None
     zonas_agora: set = field(default_factory=set)
-    entrou_zona: dict = field(default_factory=dict)
+    caixa: tuple | None = None           # caixa normalizada (x1, y1, x2, y2)
+    ult_t: float | None = None
+    # área da porta
+    nasceu_na_porta: bool | None = None
+    fora_porta_desde: float | None = None
+    esteve_dentro: bool = False
+    na_porta: bool = False
+    zona_porta: object = None
+    # objetos (bolsa/sacola) vistos com a pessoa: (t, nome)
+    objetos: deque = field(default_factory=lambda: deque(maxlen=120))
+    objeto_agora: str | None = None
 
 
 class Analise:
-    def __init__(self, cfg_atendentes: dict, registrar=None, relogio=time.time):
+    def __init__(self, cfg: dict, registrar=None, relogio=time.time):
         self.zonas = MotorZonas()
-        self.cfg = cfg_atendentes
+        self.cfg = cfg
         self.registrar = registrar or (lambda *a, **k: None)   # callback pro banco
         self.relogio = relogio
         self.pessoas: dict[int, Pessoa] = {}
@@ -82,6 +113,12 @@ class Analise:
         self._num = 0
         self.manuais: dict[int, str] = {}
 
+    def _c(self, chave: str, padrao: float) -> float:
+        try:
+            return float(self.cfg.get(chave, padrao))
+        except (TypeError, ValueError):
+            return padrao
+
     # ---- atendentes ---------------------------------------------------------------
     def _avaliar_atendente(self, p: Pessoa, agora: float) -> None:
         if p.manual:
@@ -90,7 +127,7 @@ class Analise:
             cores_unif = set(self.cfg.get("uniforme_cores") or [])
             total = sum(p.cores.values())
             uniforme = bool(cores_unif) and total >= 8 and sum(p.cores[c] for c in cores_unif) / total >= 0.6
-            balcao = p.tempo_balcao + ((agora - p.no_balcao_desde) if p.no_balcao_desde else 0) >= float(self.cfg.get("balcao_min_s", 20))
+            balcao = p.tempo_balcao + ((agora - p.no_balcao_desde) if p.no_balcao_desde else 0) >= self._c("balcao_min_s", 20)
             novo = uniforme or balcao
             motivo = "uniforme" if uniforme else ("ficou na área do balcão" if balcao else "")
         if novo != p.atendente:
@@ -127,41 +164,165 @@ class Analise:
         return v
 
     # ---- laço ----------------------------------------------------------------------
-    def atualizar(self, ativos: list[dict], w: int, h: int, agora: float | None = None) -> None:
-        """ativos: [{cliente, pe:(x,y) normalizado, camisa}] das pessoas vistas neste quadro."""
+    def atualizar(self, ativos: list[dict], w: int, h: int, agora: float | None = None, objetos: list[dict] | None = None) -> None:
+        """ativos: [{cliente, pe:(x,y), caixa:(x1,y1,x2,y2), camisa}] normalizados; objetos: [{nome, caixa}]."""
         agora = agora or self.relogio()
+        areas_porta = [z for z in self.zonas.zonas if z.ativa and z.tipo == "porta_area" and len(z.pontos) >= 3]
+        vistos = []
         for a in ativos:
             p = self.pessoas.get(a["cliente"])
             if p is None:
                 p = self.pessoas[a["cliente"]] = Pessoa(a["cliente"], manual=self.manuais.get(a["cliente"]))
             if a.get("camisa"):
                 p.cores[a["camisa"]] += 1
+            if a.get("caixa") is not None:
+                p.caixa = tuple(a["caixa"])
             for oc in self.zonas.atualizar(a["cliente"], a["pe"], agora, w, h):
                 self._ocorrencia(p, oc, agora)
+            if areas_porta:
+                self._area_porta(p, a["pe"], areas_porta, agora)
             self._avaliar_atendente(p, agora)
+            vistos.append(p)
 
+        self._associar_objetos(vistos, objetos or [], agora)
+        self._interacoes(vistos, agora)
+        for p in vistos:
+            p.ult_t = agora
+
+    # ---- área da porta -----------------------------------------------------------------
+    def _area_porta(self, p: Pessoa, pe, areas, agora: float) -> None:
+        dentro_area = next((z for z in areas if dentro_poligono(pe, z.pontos)), None)
+        if p.nasceu_na_porta is None:
+            p.nasceu_na_porta = dentro_area is not None
+        p.na_porta = dentro_area is not None
+        if dentro_area is not None:
+            p.fora_porta_desde = None
+            p.zona_porta = dentro_area
+            return
+        if p.fora_porta_desde is None:
+            p.fora_porta_desde = agora
+        if agora - p.fora_porta_desde >= FORA_DA_PORTA_S and not p.esteve_dentro:
+            p.esteve_dentro = True
+            aberta = p.visita and p.visita.status == "em_andamento"
+            if p.nasceu_na_porta and not aberta:
+                self._ocorrencia(p, Ocorrencia("entrada", p.zona_porta or areas[0], p.fora_porta_desde), agora)
+
+    # ---- objetos (bolsa/sacola) ----------------------------------------------------------
+    def _associar_objetos(self, pessoas: list[Pessoa], objetos: list[dict], agora: float) -> None:
+        for p in pessoas:
+            p.objeto_agora = None
+        for o in objetos:
+            ox1, oy1, ox2, oy2 = o["caixa"]
+            cx, cy = (ox1 + ox2) / 2, (oy1 + oy2) / 2
+            melhor, dist = None, 1e9
+            for p in pessoas:
+                if not p.caixa:
+                    continue
+                x1, y1, x2, y2 = p.caixa
+                bw, bh = x2 - x1, y2 - y1
+                # bolsa/sacola fica do lado ou na frente do corpo, da cintura pra baixo
+                if x1 - 0.35 * bw <= cx <= x2 + 0.35 * bw and y1 + 0.25 * bh <= cy <= y2 + 0.05 * bh:
+                    d = abs(cx - (x1 + x2) / 2) / max(bw, 1e-6)
+                    if d < dist:
+                        melhor, dist = p, d
+            if melhor is not None:
+                melhor.objeto_agora = o["nome"]
+        for p in pessoas:
+            p.objetos.append((agora, p.objeto_agora))
+            v = p.visita
+            if v and v.status == "em_andamento" and not p.atendente and p.objeto_agora:
+                if v.entrada is not None and agora <= v.entrada + JANELA_OBJ_ENTRADA_S and not v.obj_entrada:
+                    v.obj_entrada = p.objeto_agora
+
+    def _objeto_na_saida(self, p: Pessoa, t_saida: float) -> str | None:
+        nomes = [n for (t, n) in p.objetos if n and t_saida - JANELA_OBJ_SAIDA_S <= t <= t_saida + 0.5]
+        # precisa aparecer em mais de um quadro (evita um falso positivo solto)
+        return Counter(nomes).most_common(1)[0][0] if len(nomes) >= 2 else None
+
+    # ---- atendimento (cliente perto de um atendente) ---------------------------------------
+    def _interacoes(self, pessoas: list[Pessoa], agora: float) -> None:
+        atendentes = [p for p in pessoas if p.atendente and p.caixa]
+        if not atendentes:
+            return
+        for p in pessoas:
+            v = p.visita
+            if p.atendente or not p.caixa or not v or v.status != "em_andamento" or p.ult_t is None:
+                continue
+            dt = min(0.5, max(0.0, agora - p.ult_t))
+            x1, y1, x2, y2 = p.caixa
+            for a in atendentes:
+                ax1, ay1, ax2, ay2 = a.caixa
+                largura = ((x2 - x1) + (ax2 - ax1)) / 2
+                d = math.hypot((x1 + x2) / 2 - (ax1 + ax2) / 2, (y1 + y2) / 2 - (ay1 + ay2) / 2)
+                if d <= 1.4 * largura:
+                    v.interacao_s += dt
+                    if not v.atendido_avisado and v.interacao_s >= self._c("interacao_min_s", 2):
+                        v.atendido_avisado = True
+                        self._linha(v, agora, f"Atendido por Atendente #{a.cliente:03d}")
+                        self._evento(agora, p.cliente, "atendido", f"atendido pelo #{a.cliente:03d}")
+                        self.registrar("visita", v)
+                    break
+
+    # ---- compra provável -------------------------------------------------------------------
+    def _avaliar_venda(self, p: Pessoa, v: Visita) -> None:
+        t = v.saida or self.relogio()
+        v.obj_saida = self._objeto_na_saida(p, t)
+        minimo = self._c("venda_caixa_min_s", 5)
+        caixa = v.tempos.get("caixa", 0) >= minimo
+        atend = v.interacao_s >= self._c("interacao_min_s", 2) or v.tempos.get("atendimento", 0) >= minimo
+        novo_obj = v.obj_saida is not None and v.obj_entrada is None
+        sinais = []
+        if caixa:
+            sinais.append(f"passou {int(v.tempos['caixa'])} s no caixa")
+        if atend:
+            sinais.append("foi atendido")
+        if novo_obj:
+            sinais.append(f"saiu com {v.obj_saida} que não tinha ao entrar")
+        if caixa or atend:
+            v.venda = "provavel"
+        elif novo_obj:
+            v.venda = "verificar"
+        else:
+            v.venda = "sem_sinal"
+        v.venda_motivo = ", ".join(sinais) if sinais else "não passou no caixa nem foi atendido"
+        if v.obj_saida and not novo_obj:
+            v.venda_motivo += f" (já entrou com {v.obj_entrada})"
+        texto = {"provavel": "Compra provável", "verificar": "Saiu com objeto sem passar no caixa — conferir",
+                 "sem_sinal": "Sem sinal de compra"}[v.venda]
+        self._linha(v, t, f"{texto}: {v.venda_motivo}")
+        if v.venda != "sem_sinal":
+            self._evento(t, p.cliente, "compra" if v.venda == "provavel" else "verificar", texto.lower())
+
+    # ---- ocorrências de zona -----------------------------------------------------------------
     def _ocorrencia(self, p: Pessoa, oc: Ocorrencia, agora: float) -> None:
         z = oc.zona
         if oc.tipo == "entrada":
             if p.atendente:
                 self.cont["entradas_atendentes"] += 1
                 return
-            self.cont["entradas"] += 1
             if p.visita and p.visita.status == "em_andamento":
-                return  # já estava dentro (ex.: voltou pra trás na porta); não abre outra
+                return  # já estava dentro (voltou pra trás na porta / contado pela outra regra)
+            self.cont["entradas"] += 1
+            p.esteve_dentro = True
             p.visita = self._nova_visita(p.cliente, oc.t)
             self._linha(p.visita, oc.t, f"Entrada identificada ({z.nome})")
             self._evento(oc.t, p.cliente, "entrada", f"entrou pela {z.nome}")
+            ja = [n for (t, n) in p.objetos if n and oc.t - 1.0 <= t]   # já estava com bolsa/sacola?
+            if ja:
+                p.visita.obj_entrada = ja[-1]
             self.registrar("visita", p.visita)
         elif oc.tipo == "saida":
             if p.atendente:
                 self.cont["saidas_atendentes"] += 1
                 return
-            self.cont["saidas"] += 1
             v = p.visita
+            if v and v.status == "concluida" and v.saida is not None and oc.t - v.saida < 5:
+                return  # mesma saída contada pela outra regra (linha + área)
+            self.cont["saidas"] += 1
             if v and v.status == "em_andamento":
                 v.saida, v.status = oc.t, "concluida"
                 self._linha(v, oc.t, f"Saiu da loja ({z.nome})")
+                self._avaliar_venda(p, v)
             else:
                 v = p.visita = self._nova_visita(p.cliente, None, status="inconclusiva", motivo="saída sem entrada identificada")
                 v.saida = oc.t
@@ -194,12 +355,17 @@ class Analise:
                 self.registrar("visita", v)
 
     def encerrar_pessoa(self, cliente: int, visto_por_ultimo: float) -> None:
-        """Rastreamento acabou (sumiu e não voltou). Não é saída da loja."""
+        """Rastreamento acabou (sumiu e não voltou). Só é saída se sumiu NA ÁREA DA PORTA."""
         p = self.pessoas.pop(cliente, None)
         if not p:
             return
         for oc in self.zonas.esquecer(cliente, visto_por_ultimo):
             self._ocorrencia(p, oc, visto_por_ultimo)
+        if p.na_porta and p.esteve_dentro and p.zona_porta is not None:
+            if p.atendente:
+                self.cont["saidas_atendentes"] += 1
+            elif p.visita is None or p.visita.status == "em_andamento":
+                self._ocorrencia(p, Ocorrencia("saida", p.zona_porta, visto_por_ultimo), visto_por_ultimo)
         v = p.visita
         if v and v.status == "em_andamento":
             v.status, v.motivo = "inconclusiva", "rastreamento perdido antes da saída"
@@ -211,11 +377,14 @@ class Analise:
         p = self.pessoas.get(cliente)
         if not p:
             return {}
+        aberta = bool(p.visita and p.visita.status == "em_andamento")
         return {
             "atendente": p.atendente, "motivo_atendente": p.motivo_atendente, "manual": p.manual,
             "zonas": sorted(p.zonas_agora),
-            "na_loja": bool(p.visita and p.visita.status == "em_andamento"),
+            "na_loja": aberta,
             "visita": p.visita.numero if p.visita else None,
+            "objeto": p.objeto_agora,
+            "atendido": aberta and p.visita.atendido_avisado,
         }
 
     def contadores(self, agora: float | None = None) -> dict:
@@ -231,6 +400,7 @@ class Analise:
         def tempos(chave):
             return [v.tempos[chave] for v in concl if chave in v.passou and v.tempos[chave] > 0]
 
+        provaveis = sum(1 for v in concl if v.venda == "provavel")
         no_caixa = sum(1 for p in self.pessoas.values() if not p.atendente and "caixa" in p.zonas_agora)
         return {
             "entradas": self.cont["entradas"],
@@ -242,6 +412,9 @@ class Analise:
             "visitas_concluidas": len(concl),
             "visitas_em_andamento": len(andam),
             "visitas_inconclusivas": sum(1 for v in clientes if v.status == "inconclusiva"),
+            "compras_provaveis": provaveis,
+            "verificar": sum(1 for v in concl if v.venda == "verificar"),
+            "conversao_estimada_pct": round(100 * provaveis / len(concl)) if concl else None,
             "permanencia_media_s": media(perm),
             "permanencia_mediana_s": round(statistics.median(perm), 1) if perm else None,
             "permanencia_maior_s": round(max(perm), 1) if perm else None,

@@ -120,3 +120,115 @@ def test_marcacao_manual():
 def test_poligono():
     q = [[0, 0], [1, 0], [1, 1], [0, 1]]
     assert dentro_poligono((0.5, 0.5), q) and not dentro_poligono((1.5, 0.5), q)
+
+
+# ---- área da porta + compra provável ------------------------------------------------------
+AREA_PORTA = Zona("ap", "porta_area", "Porta", "#fa0", [[0.0, 0.3], [0.15, 0.3], [0.15, 1.0], [0.0, 1.0]])
+
+
+def nova_loja(**cfg):
+    base = {"uniforme_cores": [], "balcao_min_s": 15, "venda_caixa_min_s": 5, "interacao_min_s": 2}
+    base.update(cfg)
+    a = Analise(base, relogio=lambda: 0.0)
+    a.zonas.definir([AREA_PORTA, CAIXA, BALCAO])
+    return a
+
+
+def andar_com(a, cliente, de, ate, t0, dur, objeto=None, passo=0.1, outros=None):
+    n = int(dur / passo)
+    for i in range(n + 1):
+        f = i / n
+        x, y = de[0] + (ate[0] - de[0]) * f, de[1] + (ate[1] - de[1]) * f
+        caixa = (x - 0.04, y - 0.3, x + 0.04, y)
+        ativos = [{"cliente": cliente, "pe": (x, y), "caixa": caixa, "camisa": "azul"}] + [o(t0 + i * passo) for o in (outros or [])]
+        objs = [{"nome": objeto, "caixa": (x + 0.02, y - 0.15, x + 0.06, y - 0.08)}] if objeto else []
+        a.atualizar(ativos, W, H, t0 + i * passo, objs)
+    return t0 + dur
+
+
+def test_area_da_porta_conta_entrada_e_saida():
+    a = nova_loja()
+    t = andar_com(a, 1, (0.05, 0.8), (0.5, 0.7), 0, 3)        # nasce na porta e entra
+    assert a.contadores(t)["entradas"] == 1
+    t = andar_com(a, 1, (0.5, 0.7), (0.05, 0.8), t, 3)        # volta pra porta e some
+    a.encerrar_pessoa(1, t)
+    c = a.contadores(t)
+    assert c["saidas"] == 1 and c["visitas_concluidas"] == 1 and c["visitas_inconclusivas"] == 0
+
+
+def test_quem_so_passa_na_porta_nao_conta():
+    a = nova_loja()
+    t = andar_com(a, 1, (0.02, 0.9), (0.12, 0.5), 0, 3)       # fica só na área da porta (calçada/vidro)
+    a.encerrar_pessoa(1, t)
+    c = a.contadores(t)
+    assert c["entradas"] == 0 and c["saidas"] == 0
+
+
+def test_some_no_meio_da_loja_nao_e_saida():
+    a = nova_loja()
+    t = andar_com(a, 1, (0.05, 0.8), (0.5, 0.7), 0, 3)
+    a.encerrar_pessoa(1, t)
+    c = a.contadores(t)
+    assert c["saidas"] == 0 and c["visitas_inconclusivas"] == 1
+
+
+def test_compra_provavel_pelo_caixa():
+    a = nova_loja()
+    t = andar_com(a, 1, (0.05, 0.8), (0.75, 0.25), 0, 3)
+    t = andar_com(a, 1, (0.75, 0.25), (0.75, 0.25), t, 10)    # 10 s no caixa
+    t = andar_com(a, 1, (0.75, 0.25), (0.05, 0.8), t, 3)
+    a.encerrar_pessoa(1, t)
+    v = a.visitas[-1]
+    assert v.venda == "provavel" and "caixa" in v.venda_motivo
+    assert a.contadores(t)["compras_provaveis"] == 1 and a.contadores(t)["conversao_estimada_pct"] == 100
+
+
+def test_sacola_nova_na_saida_entra_no_motivo():
+    a = nova_loja()
+    t = andar_com(a, 1, (0.05, 0.8), (0.75, 0.25), 0, 3)              # entra sem nada
+    t = andar_com(a, 1, (0.75, 0.25), (0.75, 0.25), t, 8)
+    t = andar_com(a, 1, (0.75, 0.25), (0.05, 0.8), t, 3, objeto="bolsa/sacola")   # sai com sacola
+    a.encerrar_pessoa(1, t)
+    v = a.visitas[-1]
+    assert v.venda == "provavel" and v.obj_saida == "bolsa/sacola" and "sacola" in v.venda_motivo
+
+
+def test_objeto_sem_caixa_fica_para_conferir():
+    a = nova_loja()
+    t = andar_com(a, 1, (0.05, 0.8), (0.5, 0.7), 0, 3)
+    t = andar_com(a, 1, (0.5, 0.7), (0.5, 0.7), t, 4)
+    t = andar_com(a, 1, (0.5, 0.7), (0.05, 0.8), t, 3, objeto="bolsa/sacola")
+    a.encerrar_pessoa(1, t)
+    assert a.visitas[-1].venda == "verificar"
+
+
+def test_ja_entrou_com_bolsa_nao_conta_como_compra():
+    a = nova_loja()
+    t = andar_com(a, 1, (0.05, 0.8), (0.5, 0.7), 0, 3, objeto="bolsa/sacola")
+    t = andar_com(a, 1, (0.5, 0.7), (0.05, 0.8), t, 3, objeto="bolsa/sacola")
+    a.encerrar_pessoa(1, t)
+    v = a.visitas[-1]
+    assert v.obj_entrada and v.venda == "sem_sinal"
+
+
+def test_atendido_pelo_atendente_vira_compra_provavel():
+    a = nova_loja()
+    a.pessoas[9] = __import__("motor.analise", fromlist=["Pessoa"]).Pessoa(9, atendente=True, manual="atendente")
+    atendente = lambda t: {"cliente": 9, "pe": (0.55, 0.6), "caixa": (0.51, 0.3, 0.59, 0.6), "camisa": "branco"}
+    t = andar_com(a, 1, (0.05, 0.8), (0.5, 0.6), 0, 3, outros=[atendente])
+    t = andar_com(a, 1, (0.5, 0.6), (0.5, 0.6), t, 4, outros=[atendente])       # 4 s conversando
+    t = andar_com(a, 1, (0.5, 0.6), (0.05, 0.8), t, 3, outros=[atendente])
+    a.encerrar_pessoa(1, t)
+    v = a.visitas[-1]
+    assert v.venda == "provavel" and "atendido" in v.venda_motivo
+    assert a.contadores(t)["entradas"] == 1   # o atendente não conta
+
+
+def test_linha_e_area_juntas_nao_contam_dobrado():
+    a = nova_loja()
+    a.zonas.definir([AREA_PORTA, Zona("p", "porta", "Porta", "#fff", [[0.15, 0.3], [0.15, 1.0]], lado_dentro=-1), CAIXA])
+    t = andar_com(a, 1, (0.05, 0.8), (0.5, 0.7), 0, 3)
+    t = andar_com(a, 1, (0.5, 0.7), (0.05, 0.8), t, 3)
+    a.encerrar_pessoa(1, t)
+    c = a.contadores(t)
+    assert c["entradas"] == 1 and c["saidas"] == 1 and c["visitas_concluidas"] == 1

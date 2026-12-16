@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-TIPOS_AREA = ("caixa", "atendimento", "fila", "balcao", "ignorar")
+TIPOS_AREA = ("caixa", "atendimento", "fila", "balcao", "ignorar", "porta_area")
 TIPOS = ("porta",) + TIPOS_AREA
 
 ENTRAR_S = 0.6

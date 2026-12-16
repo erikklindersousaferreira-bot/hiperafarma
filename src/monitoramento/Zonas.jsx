@@ -5,7 +5,7 @@ import { api, Bloqueado } from "./motorApi";
 import { K, TIPOS_ZONA, botao, cartao, rotulo, CORES_ROUPA } from "./estilo";
 import Icone from "./Icone";
 
-const ORDEM_TIPOS = ["porta", "caixa", "atendimento", "fila", "balcao", "ignorar"];
+const ORDEM_TIPOS = ["porta", "porta_area", "caixa", "atendimento", "fila", "balcao", "ignorar"];
 const limitar = (v) => Math.min(1, Math.max(0, v));
 const novoId = () => `z${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
 
@@ -175,7 +175,7 @@ export default function Zonas({ onBloqueado }) {
   };
   const descartar = () => { setZonas(JSON.parse(salvas)); setSel(null); setDesenho(null); };
 
-  const temPorta = zonas.some((z) => z.tipo === "porta" && z.ativa);
+  const temPorta = zonas.some((z) => (z.tipo === "porta" || z.tipo === "porta_area") && z.ativa);
   const temCaixa = zonas.some((z) => z.tipo === "caixa" && z.ativa);
 
   return (

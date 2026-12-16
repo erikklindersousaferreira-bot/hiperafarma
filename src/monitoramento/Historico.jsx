@@ -8,6 +8,12 @@ const STATUS = {
   em_andamento: { txt: "Em andamento", cor: K.azulClaro, fundo: "#E0E9FB" },
   inconclusiva: { txt: "Inconclusiva", cor: "#92400E", fundo: "#FEF3C7" },
 };
+// compra provável é sempre estimativa (caixa, atendimento, sacola na saída)
+const VENDA = {
+  provavel: { txt: "Provável", cor: K.verde, fundo: "#DCFCE7" },
+  verificar: { txt: "Conferir", cor: "#92400E", fundo: "#FEF3C7" },
+  sem_sinal: { txt: "Sem sinal", cor: K.textoSec, fundo: K.fundo },
+};
 const FILTROS = [["", "Todas"], ["concluida", "Concluídas"], ["em_andamento", "Em andamento"], ["inconclusiva", "Inconclusivas"]];
 
 export default function Historico({ onBloqueado }) {
@@ -54,17 +60,17 @@ export default function Historico({ onBloqueado }) {
       {erro ? <p role="alert" style={{ margin: 0, color: K.vermelho, fontSize: 13 }}>{erro}</p> : null}
 
       <div style={{ ...cartao, overflowX: "auto" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 760 }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 900 }}>
           <thead>
             <tr style={{ textAlign: "left", color: K.textoTer, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.04em" }}>
-              {["Visita", "Pessoa", "Entrada", "Saída", "Permanência", "Caixa", "Atendimento", "Fila", "Situação"].map((h) => (
+              {["Visita", "Pessoa", "Entrada", "Saída", "Permanência", "Caixa", "Atendimento", "Fila", "Compra", "Situação"].map((h) => (
                 <th key={h} style={{ padding: "10px 12px", borderBottom: `1px solid ${K.linha}`, fontWeight: 600 }}>{h}</th>
               ))}
             </tr>
           </thead>
           <tbody>
             {lista && lista.length === 0 ? (
-              <tr><td colSpan={9} style={{ padding: 20, color: K.textoTer, textAlign: "center" }}>Nenhuma visita neste dia{status ? " com esse filtro" : ""}.</td></tr>
+              <tr><td colSpan={10} style={{ padding: 20, color: K.textoTer, textAlign: "center" }}>Nenhuma visita neste dia{status ? " com esse filtro" : ""}.</td></tr>
             ) : null}
             {(lista || []).map((v) => {
               const st = STATUS[v.status] || STATUS.inconclusiva;
@@ -79,13 +85,21 @@ export default function Historico({ onBloqueado }) {
                     <td style={td}>{v.passou_caixa ? <>Sim · {fmtSeg(v.t_caixa)}</> : <span style={{ color: K.textoTer }}>Não</span>}</td>
                     <td style={td}>{v.passou_atendimento ? fmtSeg(v.t_atendimento) : <span style={{ color: K.textoTer }}>—</span>}</td>
                     <td style={td}>{v.passou_fila ? fmtSeg(v.t_fila) : <span style={{ color: K.textoTer }}>—</span>}</td>
+                    <td style={{ ...td, whiteSpace: "normal", minWidth: 150 }}>
+                      {VENDA[v.venda] ? (
+                        <>
+                          <span style={{ fontSize: 12, fontWeight: 700, color: VENDA[v.venda].cor, background: VENDA[v.venda].fundo, borderRadius: 6, padding: "2px 8px", whiteSpace: "nowrap" }}>{VENDA[v.venda].txt}</span>
+                          {v.venda_motivo ? <span style={{ display: "block", fontSize: 11.5, color: K.textoTer, marginTop: 2 }}>{v.venda_motivo}</span> : null}
+                        </>
+                      ) : <span style={{ color: K.textoTer }}>—</span>}
+                    </td>
                     <td style={td}>
                       <span style={{ fontSize: 12, fontWeight: 700, color: st.cor, background: st.fundo, borderRadius: 6, padding: "2px 8px", whiteSpace: "nowrap" }}>{st.txt}</span>
                       {v.motivo ? <span style={{ display: "block", fontSize: 11.5, color: K.textoTer, marginTop: 2 }}>{v.motivo}</span> : null}
                     </td>
                   </tr>
                   {aberta === v.id ? (
-                    <tr><td colSpan={9} style={{ padding: "4px 24px 16px", background: "#F8FAFE", borderBottom: `1px solid ${K.linha}` }}>
+                    <tr><td colSpan={10} style={{ padding: "4px 24px 16px", background: "#F8FAFE", borderBottom: `1px solid ${K.linha}` }}>
                       {!detalhe ? <span style={{ color: K.textoTer, fontSize: 12.5 }}>Carregando…</span> : (
                         <ol style={{ listStyle: "none", margin: "8px 0 0", padding: 0, borderLeft: `2px solid ${K.linhaForte}` }}>
                           {detalhe.linha_do_tempo.map((p, i) => (

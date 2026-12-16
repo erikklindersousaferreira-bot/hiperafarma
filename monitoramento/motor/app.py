@@ -457,6 +457,9 @@ def visao_geral(dia: str | None = None, _: str = Depends(autorizado)):
         "caixa_medio_s": media([v["t_caixa"] for v in concl if v["passou_caixa"] and v["t_caixa"] > 0]),
         "atendimento_medio_s": media([v["t_atendimento"] for v in concl if v["passou_atendimento"] and v["t_atendimento"] > 0]),
         "fila_medio_s": media([v["t_fila"] for v in concl if v["passou_fila"] and v["t_fila"] > 0]),
+        "compras_provaveis": sum(1 for v in concl if v.get("venda") == "provavel"),
+        "verificar": sum(1 for v in concl if v.get("venda") == "verificar"),
+        "conversao_estimada_pct": round(100 * sum(1 for v in concl if v.get("venda") == "provavel") / len(concl)) if concl else None,
         "por_hora": por_hora,
         "zonas_configuradas": len(ESTADO["banco"].zonas(p.camera_id)) if p.camera_id else None,
     }

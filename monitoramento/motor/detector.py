@@ -17,7 +17,7 @@ import numpy as np
 import onnxruntime as ort
 
 PESSOA = 0
-CLASSES_OBJETOS = {24: "mochila", 26: "bolsa", 28: "mala"}  # usadas a partir da etapa 7
+CLASSES_OBJETOS = {24: "mochila", 26: "bolsa/sacola", 28: "mala"}  # sinais de compra (etapa 7)
 
 
 @dataclass

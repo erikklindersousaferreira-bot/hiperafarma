@@ -64,6 +64,14 @@ export default function VisaoGeral({ onBloqueado, irPara }) {
         <Kpi titulo="Tempo médio na fila" valor={fmtSeg(d?.fila_medio_s)} />
       </div>
 
+      {/* Compra provável: sempre estimativa */}
+      <div className="mi-kpis" style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 12 }}>
+        <Kpi titulo="Compras prováveis" valor={d?.compras_provaveis} sub="passou no caixa ou foi atendido (+ sacola na saída)" destaque />
+        <Kpi titulo="Conversão estimada" valor={d?.conversao_estimada_pct != null ? `${d.conversao_estimada_pct}%` : "—"} sub="compras prováveis ÷ visitas concluídas" />
+        <Kpi titulo="Para conferir" valor={d?.verificar} sub="saiu com objeto sem passar no caixa" />
+        <Kpi titulo="Visitas concluídas" valor={d?.visitas_concluidas} sub="entrou e saiu pela porta" />
+      </div>
+
       <div className="mi-meio" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 300px", gap: 12 }}>
         <style>{`@media (max-width: 1000px) { .mi-meio { grid-template-columns: minmax(0,1fr) !important; } }`}</style>
         {/* Por hora */}
