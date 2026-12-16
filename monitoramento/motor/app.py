@@ -483,14 +483,22 @@ def visao_geral(dia: str | None = None, _: str = Depends(autorizado)):
 
 
 # ---- vídeo ao vivo -------------------------------------------------------------------
+async def _fechar(ws: WebSocket, codigo: int) -> None:
+    """Fecha sem barulho: se o painel já fechou a aba, não é erro."""
+    try:
+        await ws.close(code=codigo)
+    except Exception:
+        pass
+
+
 @app.websocket("/ws/ao-vivo")
 async def ao_vivo(ws: WebSocket):
     origem = ws.headers.get("origin")
     if origem and origem not in ORIGENS:
-        await ws.close(code=4403)
+        await _fechar(ws, 4403)
         return
     if not CFG["modulo_ativo"]:
-        await ws.close(code=4503)
+        await _fechar(ws, 4503)
         return
     await ws.accept()
     try:
@@ -498,10 +506,10 @@ async def ao_vivo(ws: WebSocket):
         msg = await asyncio.wait_for(ws.receive_text(), timeout=5)
         tok = json.loads(msg).get("token")
     except Exception:
-        await ws.close(code=4401)
+        await _fechar(ws, 4401)
         return
     if not COFRE.validar(tok):
-        await ws.close(code=4401)
+        await _fechar(ws, 4401)
         return
     ESTADO["ws"] += 1
     intervalo = 1.0 / float(CFG["stream_fps_max"])
@@ -514,7 +522,7 @@ async def ao_vivo(ws: WebSocket):
                 ultimo_check = time.monotonic()
                 if not COFRE.validar(tok):  # bloqueou por inatividade: corta o vídeo
                     await ws.send_text(json.dumps({"tipo": "bloqueado"}))
-                    await ws.close(code=4401)
+                    await _fechar(ws, 4401)
                     return
             p = pipe()
             pac = p.pacote()

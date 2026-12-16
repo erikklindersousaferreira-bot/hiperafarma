@@ -181,6 +181,8 @@ class Pipeline:
                         "pe": ((float(tr.caixa()[0]) + float(tr.caixa()[2])) / 2 / w, float(tr.caixa()[3]) / h),
                         "caixa": (float(tr.caixa()[0]) / w, float(tr.caixa()[1]) / h, float(tr.caixa()[2]) / w, float(tr.caixa()[3]) / h),
                         "camisa": tr.cor_camisa,
+                        # primeiros pontos da trilha (antes de ganhar número): de onde a pessoa veio
+                        "origem": [(x / w, y / h) for _, x, y in list(tr.historico)[:6]],
                     } for tr in ativos], w, h, agora_p, objetos)
                     for tr in ativos:
                         self._visto[tr.cliente] = agora_p

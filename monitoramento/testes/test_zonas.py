@@ -263,3 +263,24 @@ def test_uniforme_vale_pra_quem_ja_esteve_no_balcao():
     a = nova_loja(uniforme_cores=["azul"], balcao_min_s=60)
     t = andar_com(a, 2, (0.15, 0.15), (0.15, 0.15), 0, 3)   # 3 s no balcão (menos que o limite)
     assert a.estado_pessoa(2)["atendente"]
+
+
+def test_ia_lenta_entrada_pela_origem_da_trilha():
+    """Pessoa só ganha número já fora da área da porta, mas a trilha começou nela."""
+    a = nova_loja()
+    t = 0.0
+    for i in range(12):
+        x = 0.2 + i * 0.03
+        a.atualizar([{"cliente": 1, "pe": (x, 0.7), "caixa": (x - 0.04, 0.4, x + 0.04, 0.7), "camisa": "azul",
+                      "origem": [(0.05, 0.8), (0.1, 0.75)]}], W, H, t)
+        t += 0.25
+    assert a.contadores(t)["entradas"] == 1
+
+
+def test_ia_lenta_saida_indo_pra_porta():
+    a = nova_loja()
+    t = andar_com(a, 1, (0.05, 0.8), (0.6, 0.6), 0, 3, passo=0.25)
+    t = andar_com(a, 1, (0.6, 0.6), (0.3, 0.7), t, 1.5, passo=0.25)    # anda em direção à porta e some antes
+    a.encerrar_pessoa(1, t)
+    c = a.contadores(t)
+    assert c["saidas"] == 1 and c["visitas_concluidas"] == 1

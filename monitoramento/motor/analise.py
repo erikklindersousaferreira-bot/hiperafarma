@@ -96,6 +96,7 @@ class Pessoa:
     esteve_dentro: bool = False
     na_porta: bool = False
     zona_porta: object = None
+    posicoes: deque = field(default_factory=lambda: deque(maxlen=40))   # (t, pé) recentes
     # objetos (bolsa/sacola) vistos com a pessoa: (t, nome)
     objetos: deque = field(default_factory=lambda: deque(maxlen=120))
     objeto_agora: str | None = None
@@ -188,7 +189,15 @@ class Analise:
                 p.caixa = tuple(a["caixa"])
             for oc in self.zonas.atualizar(a["cliente"], a["pe"], agora, w, h):
                 self._ocorrencia(p, oc, agora)
+            p.posicoes.append((agora, tuple(a["pe"])))
             if areas_porta:
+                if p.nasceu_na_porta is None:
+                    # a pessoa só ganha número depois de alguns quadros: olha de onde a trilha começou
+                    for pt in a.get("origem") or []:
+                        z = next((z for z in areas_porta if dentro_poligono(pt, z.pontos)), None)
+                        if z is not None:
+                            p.nasceu_na_porta, p.zona_porta = True, z
+                            break
                 self._area_porta(p, a["pe"], areas_porta, agora)
             self._avaliar_atendente(p, agora)
             vistos.append(p)
@@ -215,6 +224,34 @@ class Analise:
             aberta = p.visita and p.visita.status == "em_andamento"
             if p.nasceu_na_porta and not aberta:
                 self._ocorrencia(p, Ocorrencia("entrada", p.zona_porta or areas[0], p.fora_porta_desde), agora)
+
+    def _sumiu_indo_pra_porta(self, p: Pessoa) -> bool:
+        """Com a IA a poucos quadros por segundo, quem sai rápido some ANTES de ser visto na área da
+        porta. Vale como saída se: esteve na área nos últimos 2 s, ou se, seguindo a direção em que
+        andava, chegaria na área em até 1 s."""
+        areas = [z for z in self.zonas.zonas if z.ativa and z.tipo == "porta_area" and len(z.pontos) >= 3]
+        if not areas or not p.posicoes:
+            return False
+        t_fim = p.posicoes[-1][0]
+        for t, pe in reversed(p.posicoes):
+            if t_fim - t > 2.0:
+                break
+            z = next((z for z in areas if dentro_poligono(pe, z.pontos)), None)
+            if z is not None:
+                p.zona_porta = z
+                return True
+        antigos = [(t, pe) for t, pe in p.posicoes if t_fim - t >= 0.3]
+        if antigos:
+            t0, (x0, y0) = antigos[-1]
+            x1, y1 = p.posicoes[-1][1]
+            dt = max(t_fim - t0, 1e-3)
+            for passo in (0.25, 0.5, 0.75, 1.0):
+                pt = (x1 + (x1 - x0) / dt * passo, y1 + (y1 - y0) / dt * passo)
+                z = next((z for z in areas if dentro_poligono(pt, z.pontos)), None)
+                if z is not None:
+                    p.zona_porta = z
+                    return True
+        return False
 
     # ---- objetos (bolsa/sacola) ----------------------------------------------------------
     def _associar_objetos(self, pessoas: list[Pessoa], objetos: list[dict], agora: float) -> None:
@@ -381,6 +418,8 @@ class Analise:
             return
         for oc in self.zonas.esquecer(cliente, visto_por_ultimo):
             self._ocorrencia(p, oc, visto_por_ultimo)
+        if p.esteve_dentro and not p.na_porta:
+            p.na_porta = self._sumiu_indo_pra_porta(p)
         if p.na_porta and p.esteve_dentro and p.zona_porta is not None:
             if p.atendente:
                 self.cont["saidas_atendentes"] += 1
