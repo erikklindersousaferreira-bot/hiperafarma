@@ -32,6 +32,7 @@ export default function Diagnostico({ onBloqueado }) {
       ["FPS da câmera", d.fps_camera],
       ["FPS da IA", d.fps_ia],
       ["Tempo da IA por quadro", `${d.inferencia_ms} ms`],
+      ["Olhar de perto (sacola)", d.modelo_zoom ? `${d.modelo_zoom} · ${d.zoom_ms} ms` : "desligado (falta o modelo yolox_s)"],
       ["Atraso câmera → painel", `${d.latencia_ms} ms`],
       ["Resolução", d.resolucao || "—"],
     ]],
@@ -60,8 +61,32 @@ export default function Diagnostico({ onBloqueado }) {
     ]],
   ];
 
+  const gravar = async () => {
+    try { setD(await api.gravarTeste(90)); setErro(""); } catch (e) { if (e instanceof Bloqueado) onBloqueado(); else setErro(e.message); }
+  };
+
   return (
     <div style={{ display: "grid", gap: 16 }}>
+      {/* Teste gravado: só números, nunca imagem */}
+      <section style={{ background: K.branco, border: `1px solid ${K.linha}`, borderRadius: 10, padding: 16 }}>
+        <p style={{ ...rotulo, margin: 0 }}>Teste de entrada, saída e sacola</p>
+        <p style={{ margin: "6px 0 12px", fontSize: 13, color: K.textoSec, lineHeight: 1.5 }}>
+          Clique em gravar e, nos próximos 90 segundos, faça o teste: entre pela porta, vá até o caixa, pegue a sacola e saia.
+          O motor guarda só posições e eventos (nenhuma imagem) num arquivo no notebook, pra ajustar as regras.
+        </p>
+        {d.gravando_restante_s != null ? (
+          <p role="status" style={{ margin: 0, fontWeight: 700, color: K.vermelho }}>Gravando… faltam {d.gravando_restante_s} s</p>
+        ) : (
+          <button type="button" onClick={gravar} style={{ height: 34, padding: "0 14px", borderRadius: 8, border: `1px solid ${K.azul}`, background: K.azul, color: K.branco, fontWeight: 600, fontFamily: "inherit", cursor: "pointer" }}>
+            Gravar teste de 90 s
+          </button>
+        )}
+        {d.ultima_gravacao && d.gravando_restante_s == null ? (
+          <p style={{ margin: "10px 0 0", fontSize: 13, color: K.verde }}>Pronto: <code>monitoramento\dados\{d.ultima_gravacao}</code> — avise no chat que eu leio.</p>
+        ) : null}
+        {erro ? <p role="alert" style={{ margin: "10px 0 0", fontSize: 13, color: K.vermelho }}>{erro}</p> : null}
+      </section>
+
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16 }}>
         {grupos.map(([titulo, linhas]) => (
           <section key={titulo} style={{ background: K.branco, border: `1px solid ${K.linha}`, borderRadius: 10 }}>

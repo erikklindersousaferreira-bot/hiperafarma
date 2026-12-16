@@ -50,6 +50,8 @@ class Pipeline:
         self.detector_zoom = detector_zoom
         self._zoom: dict[int, tuple[float, list]] = {}     # cliente -> (quando olhou, objetos achados)
         self.zoom_ms = 0.0
+        self._gravacao: dict | None = None   # teste de diagnóstico (só números, nunca imagem)
+        self.ultima_gravacao: str | None = None
         self.rastreador = Rastreador()
         self.captura: Captura | None = None
         self.estado = "parado"     # parado | rodando | pausado
@@ -183,6 +185,8 @@ class Pipeline:
                     for tr in ativos:
                         self._visto[tr.cliente] = agora_p
                     self._registrar_eventos()
+                    if self._gravacao is not None:
+                        self._gravar_quadro(agora_p, w, h, ativos, objetos)
                     agora_rel = time.monotonic() - self._t0
                     for tr in ativos:
                         b = tr.caixa()
@@ -284,6 +288,49 @@ class Pipeline:
                 saida.extend(objs)
         return saida
 
+    # ---- teste de diagnóstico ----------------------------------------------------------
+    def gravar_teste(self, segundos: int) -> None:
+        """Guarda, por alguns segundos, o que a IA viu em NÚMEROS (posições, zonas, eventos).
+        Nenhuma imagem é salva. Serve pra reproduzir o problema e ajustar as regras."""
+        self._gravacao = {"inicio": time.time(), "ate": time.time() + segundos, "quadros": [], "eventos": []}
+
+    def _gravar_quadro(self, agora, w, h, ativos, objetos) -> None:
+        g = self._gravacao
+        pessoas = []
+        for tr in ativos:
+            b = tr.caixa()
+            ep = self.analise.estado_pessoa(tr.cliente)
+            p = self.analise.pessoas.get(tr.cliente)
+            pessoas.append({"cliente": tr.cliente, "conf": round(float(tr.confianca), 2),
+                            "caixa": [round(float(b[0]) / w, 4), round(float(b[1]) / h, 4), round(float(b[2]) / w, 4), round(float(b[3]) / h, 4)],
+                            "atendente": ep.get("atendente"), "zonas": ep.get("zonas"), "na_loja": ep.get("na_loja"),
+                            "objeto": ep.get("objeto"), "na_porta": getattr(p, "na_porta", None),
+                            "nasceu_na_porta": getattr(p, "nasceu_na_porta", None), "esteve_dentro": getattr(p, "esteve_dentro", None),
+                            "camisa": tr.cor_camisa})
+        g["quadros"].append({"t": round(agora, 3), "w": w, "h": h, "pessoas": pessoas,
+                             "objetos": [{**o, "caixa": [round(float(v), 4) for v in o["caixa"]]} for o in objetos]})
+        if time.time() >= g["ate"]:
+            self._salvar_gravacao()
+
+    def _salvar_gravacao(self) -> None:
+        import json
+        from .config import DADOS
+        g, self._gravacao = self._gravacao, None
+        if not g:
+            return
+        g["eventos"] = [e for e in self.eventos_ao_vivo if e["t"] >= g["inicio"] - 1]
+        g["zonas"] = [{"tipo": z.tipo, "nome": z.nome, "pontos": z.pontos, "lado_dentro": z.lado_dentro, "ativa": z.ativa}
+                      for z in self.analise.zonas.zonas]
+        chaves = ("modelo", "modelo_zoom", "confianca_pessoa", "confianca_objeto", "confianca_objeto_zoom", "balcao_min_s",
+                  "uniforme_cores", "venda_caixa_min_s", "interacao_min_s")
+        g["config"] = {k: self.cfg.get(k) for k in chaves}
+        g["status"] = {k: v for k, v in self.status().items() if k not in ("erros",)}
+        g["contadores"] = self.analise.contadores()
+        nome = time.strftime("diagnostico-%Y%m%d-%H%M%S.json")
+        DADOS.mkdir(parents=True, exist_ok=True)
+        (DADOS / nome).write_text(json.dumps(g, ensure_ascii=False), encoding="utf-8")
+        self.ultima_gravacao = nome
+
     def _registrar_eventos(self) -> None:
         novos = []
         while self.rastreador.eventos:
@@ -326,6 +373,8 @@ class Pipeline:
             "latencia_ms": round(self.metricas.latencia_ms),
             "inferencia_ms": round(self.metricas.inferencia_ms),
             "zoom_ms": round(self.zoom_ms) if self.detector_zoom is not None else None,
+            "gravando_restante_s": max(0, round(self._gravacao["ate"] - time.time())) if self._gravacao else None,
+            "ultima_gravacao": self.ultima_gravacao,
             "modelo_zoom": self.detector_zoom.nome_modelo if self.detector_zoom is not None else None,
             "pessoas_agora": sum(1 for tr in self.rastreador.trilhas if tr.estado == "ativa"),
             "rastreamento": dict(self.rastreador.estat),

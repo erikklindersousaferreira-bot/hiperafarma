@@ -287,6 +287,19 @@ def eventos(_: str = Depends(autorizado)):
     return {"ao_vivo": list(pipe().eventos_ao_vivo)[::-1], "historico": ESTADO["banco"].eventos_recentes(50)}
 
 
+class PedidoGravar(BaseModel):
+    segundos: int = Field(90, ge=10, le=300)
+
+
+@app.post("/api/diagnostico/gravar")
+def gravar_teste(g: PedidoGravar, _: str = Depends(autorizado)):
+    p = pipe()
+    if p.estado != "rodando":
+        raise HTTPException(409, "Inicie a câmera com a IA rodando antes de gravar o teste.")
+    p.gravar_teste(g.segundos)
+    return p.status()
+
+
 @app.get("/api/diagnostico")
 def diagnostico(_: str = Depends(autorizado)):
     proc = psutil.Process()

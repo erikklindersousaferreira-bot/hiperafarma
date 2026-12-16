@@ -75,6 +75,7 @@ export const api = {
   status: () => chamar("/api/status"),
   eventos: () => chamar("/api/eventos"),
   diagnostico: () => chamar("/api/diagnostico"),
+  gravarTeste: (segundos) => chamar("/api/diagnostico/gravar", { metodo: "POST", corpo: { segundos } }),
   procurarCameras: () => chamar("/api/cameras/procurar"),
   testarCameraRede: (c) => chamar("/api/cameras/rede/testar", { metodo: "POST", corpo: c }),
   salvarCameraRede: (c, id) => (id
