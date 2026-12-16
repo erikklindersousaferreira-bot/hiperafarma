@@ -82,6 +82,7 @@ class Pessoa:
     cores: Counter = field(default_factory=Counter)
     tempo_balcao: float = 0.0
     no_balcao_desde: float | None = None
+    em_balcao: bool = False
     atendente: bool = False
     motivo_atendente: str = ""
     manual: str | None = None            # "atendente" | "cliente" (correção na mão)
@@ -127,7 +128,7 @@ class Analise:
             cores_unif = set(self.cfg.get("uniforme_cores") or [])
             total = sum(p.cores.values())
             uniforme = bool(cores_unif) and total >= 8 and sum(p.cores[c] for c in cores_unif) / total >= 0.6
-            balcao = p.tempo_balcao + ((agora - p.no_balcao_desde) if p.no_balcao_desde else 0) >= self._c("balcao_min_s", 20)
+            balcao = p.tempo_balcao + ((agora - p.no_balcao_desde) if p.no_balcao_desde is not None else 0) >= self._c("balcao_min_s", 20)
             novo = uniforme or balcao
             motivo = "uniforme" if uniforme else ("ficou na área do balcão" if balcao else "")
         if novo != p.atendente:
@@ -331,13 +332,22 @@ class Analise:
             self.registrar("visita", v)
         elif oc.tipo in ("chegou", "saiu"):
             nome = NOMES_ZONA.get(z.tipo, z.tipo)
+            # Tempo de balcão só conta quando a pessoa NÃO está numa área de cliente (caixa, atendimento,
+            # fila). Assim, se as zonas se sobrepõem, o cliente esperando no caixa não vira "atendente".
             if z.tipo == "balcao":
                 if oc.tipo == "chegou":
-                    p.no_balcao_desde = oc.t
+                    p.em_balcao = True
+                    if not p.zonas_agora:
+                        p.no_balcao_desde = oc.t
                 else:
-                    p.tempo_balcao += oc.duracao or 0
+                    p.em_balcao = False
+                    if p.no_balcao_desde is not None:
+                        p.tempo_balcao += max(0.0, oc.t - p.no_balcao_desde)
                     p.no_balcao_desde = None
                 return
+            if oc.tipo == "chegou" and p.no_balcao_desde is not None:
+                p.tempo_balcao += max(0.0, oc.t - p.no_balcao_desde)
+                p.no_balcao_desde = None
             v = p.visita if (p.visita and p.visita.status == "em_andamento") else None
             if oc.tipo == "chegou":
                 p.zonas_agora.add(z.tipo)
@@ -348,6 +358,8 @@ class Analise:
                     self._evento(oc.t, p.cliente, f"chegou_{z.tipo}", f"chegou ao {nome}")
             else:
                 p.zonas_agora.discard(z.tipo)
+                if p.em_balcao and not p.zonas_agora and p.no_balcao_desde is None:
+                    p.no_balcao_desde = oc.t
                 if v:
                     v.tempos[z.tipo] = v.tempos.get(z.tipo, 0) + (oc.duracao or 0)
                     self._linha(v, oc.t, f"Saiu do {nome} ({int(oc.duracao or 0)} s)" if z.tipo != "fila" else f"Saiu da fila ({int(oc.duracao or 0)} s)")

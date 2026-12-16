@@ -232,3 +232,19 @@ def test_linha_e_area_juntas_nao_contam_dobrado():
     a.encerrar_pessoa(1, t)
     c = a.contadores(t)
     assert c["entradas"] == 1 and c["saidas"] == 1 and c["visitas_concluidas"] == 1
+
+
+def test_cliente_no_caixa_sobreposto_ao_balcao_nao_vira_atendente():
+    a = nova_loja(balcao_min_s=10)
+    caixa_sobre_balcao = Zona("c2", "caixa", "Caixa", "#0f0", [[0.0, 0.0], [0.3, 0.0], [0.3, 0.3], [0.0, 0.3]])
+    a.zonas.definir([AREA_PORTA, BALCAO, caixa_sobre_balcao])          # mesma área: caixa e balcão
+    t = andar_com(a, 1, (0.05, 0.8), (0.2, 0.2), 0, 3)
+    t = andar_com(a, 1, (0.2, 0.2), (0.2, 0.2), t, 30)                  # 30 s parado ali
+    assert not a.estado_pessoa(1)["atendente"]
+    assert a.contadores(t)["entradas"] == 1
+
+
+def test_atendente_so_no_balcao_continua_virando_atendente():
+    a = nova_loja(balcao_min_s=10)
+    t = andar_com(a, 2, (0.15, 0.15), (0.15, 0.15), 0, 15)
+    assert a.estado_pessoa(2)["atendente"]
