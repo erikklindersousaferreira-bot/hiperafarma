@@ -127,8 +127,16 @@ class Analise:
         else:
             cores_unif = set(self.cfg.get("uniforme_cores") or [])
             total = sum(p.cores.values())
-            uniforme = bool(cores_unif) and total >= 8 and sum(p.cores[c] for c in cores_unif) / total >= 0.6
-            balcao = p.tempo_balcao + ((agora - p.no_balcao_desde) if p.no_balcao_desde is not None else 0) >= self._c("balcao_min_s", 20)
+            t_balcao = p.tempo_balcao + ((agora - p.no_balcao_desde) if p.no_balcao_desde is not None else 0)
+            tem_balcao = any(z.ativa and z.tipo == "balcao" for z in self.zonas.zonas)
+            entrou_pela_porta = p.visita is not None and p.visita.entrada is not None
+            # Cor da roupa sozinha engana (cliente de camisa preta, por ex.): só vale pra quem
+            # também já esteve atrás do balcão, e nunca pra quem entrou pela porta como cliente.
+            uniforme = (bool(cores_unif) and total >= 8 and sum(p.cores[c] for c in cores_unif) / total >= 0.6
+                        and (t_balcao > 0 or not tem_balcao) and not entrou_pela_porta)
+            # quem entrou pela porta precisa ficar bem mais tempo atrás do balcão pra virar atendente
+            limite = self._c("balcao_min_s", 20) * (3 if entrou_pela_porta else 1)
+            balcao = t_balcao >= limite
             novo = uniforme or balcao
             motivo = "uniforme" if uniforme else ("ficou na área do balcão" if balcao else "")
         if novo != p.atendente:

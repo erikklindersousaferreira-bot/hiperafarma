@@ -89,7 +89,7 @@ def test_saida_sem_entrada_e_inconclusiva():
 def test_atendente_por_balcao_fica_fora_da_conta():
     a = nova(balcao_s=15)
     t = andar(a, 2, (0.5, 0.95), (0.15, 0.15), 0, 2)   # entra e vai pro balcão
-    t = parado(a, 2, (0.15, 0.15), t, 20)
+    t = parado(a, 2, (0.15, 0.15), t, 50)                # quem entrou pela porta precisa de 3x o tempo
     assert a.estado_pessoa(2)["atendente"]
     t = andar(a, 2, (0.15, 0.15), (0.5, 0.95), t, 3)   # sai
     c = a.contadores(t)
@@ -100,8 +100,9 @@ def test_atendente_por_balcao_fica_fora_da_conta():
 
 def test_atendente_por_uniforme_nao_abre_visita():
     a = nova(cores=["branco"])
-    t = parado(a, 3, (0.5, 0.5), 0, 2, camisa="branco")
+    t = parado(a, 3, (0.15, 0.15), 0, 2, camisa="branco")   # uniforme + já passou atrás do balcão
     assert a.estado_pessoa(3)["atendente"]
+    t = andar(a, 3, (0.15, 0.15), (0.5, 0.5), t, 2, camisa="branco")
     t = andar(a, 3, (0.5, 0.5), (0.5, 0.95), t, 2, camisa="branco")
     t = andar(a, 3, (0.5, 0.95), (0.5, 0.5), t + 4, 2, camisa="branco")
     c = a.contadores(t)
@@ -247,4 +248,18 @@ def test_cliente_no_caixa_sobreposto_ao_balcao_nao_vira_atendente():
 def test_atendente_so_no_balcao_continua_virando_atendente():
     a = nova_loja(balcao_min_s=10)
     t = andar_com(a, 2, (0.15, 0.15), (0.15, 0.15), 0, 15)
+    assert a.estado_pessoa(2)["atendente"]
+
+
+def test_cliente_de_camisa_da_cor_do_uniforme_continua_cliente():
+    a = nova_loja(uniforme_cores=["azul"])          # andar_com usa camisa "azul"
+    t = andar_com(a, 1, (0.05, 0.8), (0.5, 0.6), 0, 3)
+    t = andar_com(a, 1, (0.5, 0.6), (0.5, 0.6), t, 10)
+    assert not a.estado_pessoa(1)["atendente"]
+    assert a.contadores(t)["entradas"] == 1
+
+
+def test_uniforme_vale_pra_quem_ja_esteve_no_balcao():
+    a = nova_loja(uniforme_cores=["azul"], balcao_min_s=60)
+    t = andar_com(a, 2, (0.15, 0.15), (0.15, 0.15), 0, 3)   # 3 s no balcão (menos que o limite)
     assert a.estado_pessoa(2)["atendente"]
