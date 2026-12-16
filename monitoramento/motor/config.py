@@ -50,8 +50,11 @@ PADRAO = {
     # compra provável: segundos mínimos no caixa (ou no atendimento) e perto de um atendente
     "venda_caixa_min_s": 5,
     "interacao_min_s": 2,
-    # confiança mínima pra bolsa/sacola/mochila
+    # confiança mínima pra bolsa/sacola/mochila (quadro inteiro e no recorte "olhar de perto")
     "confianca_objeto": 0.3,
+    "modelo_zoom": "yolox_s",
+    "confianca_objeto_zoom": 0.35,
+    "zoom_intervalo_s": 0.6,
     # retenção dos registros de teste no SQLite (dias)
     "retencao_dias": 7,
     # unidade desta fase: nunca uma farmácia real

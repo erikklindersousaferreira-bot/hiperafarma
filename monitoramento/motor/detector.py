@@ -17,7 +17,8 @@ import numpy as np
 import onnxruntime as ort
 
 PESSOA = 0
-CLASSES_OBJETOS = {24: "mochila", 26: "bolsa/sacola", 28: "mala"}  # sinais de compra (etapa 7)
+# sinais de compra (etapa 7). Sacola de mão costuma sair como "bolsa" (26) ou "mala" (28) no modelo genérico.
+CLASSES_OBJETOS = {24: "mochila", 26: "sacola/bolsa", 28: "sacola/bolsa"}
 
 
 @dataclass

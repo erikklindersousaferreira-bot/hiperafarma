@@ -59,7 +59,11 @@ async def ciclo(app: FastAPI):
     banco.limpar_antigos(int(CFG["retencao_dias"]))
     detector = Detector(MODELOS / f"{escolher_modelo()}.onnx", threads=CFG.get("threads_ia") or None)
     ESTADO["banco"] = banco
-    ESTADO["pipeline"] = Pipeline(CFG, banco, detector)
+    zoom = None
+    nome_zoom = CFG.get("modelo_zoom", "yolox_s")
+    if nome_zoom and (MODELOS / f"{nome_zoom}.onnx").exists():   # olhar de perto (sacola na mão)
+        zoom = Detector(MODELOS / f"{nome_zoom}.onnx", threads=CFG.get("threads_ia") or None)
+    ESTADO["pipeline"] = Pipeline(CFG, banco, detector, zoom)
     yield
     ESTADO["pipeline"].encerrar()
 

@@ -121,7 +121,7 @@ Na aba **Zonas** → **Área da porta**: marque a faixa da beirada por onde a pe
 | Saiu com bolsa/sacola nova **sem** passar no caixa nem ser atendido | **Conferir** |
 | Nenhum sinal | **Sem sinal** |
 
-A sacola vem do modelo genérico (classe "bolsa"): ele pega bolsa e algumas sacolas, mas **não** pega caixinha de remédio na mão. Para isso será preciso treinar um modelo com fotos da loja. Os tempos mínimos ficam em `dados/config.json` (`venda_caixa_min_s`, `interacao_min_s`, `confianca_objeto`).
+A sacola vem do modelo genérico (classes "bolsa" e "mala"), com um **olhar de perto**: o modelo maior (`yolox_s`) roda só no recorte de cada cliente (um por vez, a cada 0,6 s), onde a sacola fica grande o bastante pra ser vista. Ainda **não** pega caixinha de remédio na mão. Para isso será preciso treinar um modelo com fotos da loja. Os tempos mínimos ficam em `dados/config.json` (`venda_caixa_min_s`, `interacao_min_s`, `confianca_objeto`).
 
 ### Visitas (regras, sem chute)
 

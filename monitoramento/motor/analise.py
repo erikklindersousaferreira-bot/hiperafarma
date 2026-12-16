@@ -221,8 +221,8 @@ class Analise:
                     continue
                 x1, y1, x2, y2 = p.caixa
                 bw, bh = x2 - x1, y2 - y1
-                # bolsa/sacola fica do lado ou na frente do corpo, da cintura pra baixo
-                if x1 - 0.35 * bw <= cx <= x2 + 0.35 * bw and y1 + 0.25 * bh <= cy <= y2 + 0.05 * bh:
+                # bolsa/sacola fica do lado ou na frente do corpo (inclusive com a mão levantada)
+                if x1 - 0.4 * bw <= cx <= x2 + 0.4 * bw and y1 - 0.1 * bh <= cy <= y2 + 0.05 * bh:
                     d = abs(cx - (x1 + x2) / 2) / max(bw, 1e-6)
                     if d < dist:
                         melhor, dist = p, d

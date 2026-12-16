@@ -2,7 +2,7 @@
 Baixa os modelos YOLOX (licença Apache-2.0, uso comercial liberado) do repositório oficial
 da Megvii e confere o SHA-256 de cada arquivo.
 
-    .venv\\Scripts\\python baixar_modelo.py            -> nano e tiny (os que rodam bem sem placa de vídeo)
+    .venv\\Scripts\\python baixar_modelo.py            -> nano, tiny e s (o s é usado só no "olhar de perto" da sacola)
     .venv\\Scripts\\python baixar_modelo.py yolox_s    -> modelo maior (mais preciso, mais lento)
 """
 import hashlib
@@ -47,6 +47,6 @@ def baixar(nome: str) -> bool:
 
 
 if __name__ == "__main__":
-    nomes = sys.argv[1:] or ["yolox_nano", "yolox_tiny"]
+    nomes = sys.argv[1:] or ["yolox_nano", "yolox_tiny", "yolox_s"]   # o "s" é o olhar de perto (sacola)
     ok = all(baixar(n) for n in nomes if n in MODELOS_CONHECIDOS)
     raise SystemExit(0 if ok else 1)

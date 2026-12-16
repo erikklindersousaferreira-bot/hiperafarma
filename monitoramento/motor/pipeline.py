@@ -42,10 +42,14 @@ class Metricas:
 
 
 class Pipeline:
-    def __init__(self, cfg: dict, banco: Banco, detector: Detector):
+    def __init__(self, cfg: dict, banco: Banco, detector: Detector, detector_zoom: Detector | None = None):
         self.cfg = cfg
         self.banco = banco
         self.detector = detector
+        # "olhar de perto": modelo maior rodando só no recorte de cada cliente, pra achar sacola na mão
+        self.detector_zoom = detector_zoom
+        self._zoom: dict[int, tuple[float, list]] = {}     # cliente -> (quando olhou, objetos achados)
+        self.zoom_ms = 0.0
         self.rastreador = Rastreador()
         self.captura: Captura | None = None
         self.estado = "parado"     # parado | rodando | pausado
@@ -168,6 +172,8 @@ class Pipeline:
                     t = q.capturado_em - self._t0
                     ativos = self.rastreador.atualizar(entradas, t)
                     agora_p = self._parede(t)
+                    if self.detector_zoom is not None:
+                        objetos = objetos + self._olhar_de_perto(img, ativos, w, h, agora_p)
                     self.analise.atualizar([{
                         "cliente": tr.cliente,
                         "pe": ((float(tr.caixa()[0]) + float(tr.caixa()[2])) / 2 / w, float(tr.caixa()[3]) / h),
@@ -236,6 +242,48 @@ class Pipeline:
                 traceback.print_exc()
                 time.sleep(0.1)
 
+    def _olhar_de_perto(self, img, ativos, w: int, h: int, agora: float) -> list[dict]:
+        """Recorta a pessoa (com folga dos lados, onde fica a mão) e roda o modelo maior só ali.
+        No quadro inteiro a sacola é pequena demais; no recorte ela fica grande e o modelo acha.
+        Um cliente por quadro, cada um no máximo a cada `zoom_intervalo_s`."""
+        intervalo = float(self.cfg.get("zoom_intervalo_s", 0.6))
+        conf = float(self.cfg.get("confianca_objeto_zoom", 0.35))
+        vivos = {tr.cliente for tr in ativos}
+        self._zoom = {k: v for k, v in self._zoom.items() if k in vivos}
+        candidatos = []
+        for tr in ativos:
+            p = self.analise.pessoas.get(tr.cliente)
+            if p is not None and p.atendente:
+                continue
+            ult = self._zoom.get(tr.cliente, (0.0, []))[0]
+            if agora - ult >= intervalo:
+                candidatos.append((ult, tr))
+        if candidatos:
+            _ult, tr = min(candidatos, key=lambda x: x[0])
+            x1, y1, x2, y2 = [float(v) for v in tr.caixa()]
+            bw, bh = x2 - x1, y2 - y1
+            cx1, cy1 = int(max(0, x1 - 0.45 * bw)), int(max(0, y1 - 0.2 * bh))   # mão levantada também
+            cx2, cy2 = int(min(w, x2 + 0.45 * bw)), int(min(h, y2 + 0.08 * bh))
+            achados = []
+            if cx2 - cx1 >= 40 and cy2 - cy1 >= 60:
+                t0 = time.perf_counter()
+                dets = self.detector_zoom.detectar(img[cy1:cy2, cx1:cx2], conf_min=conf, classes=tuple(CLASSES_OBJETOS))
+                self.zoom_ms = (time.perf_counter() - t0) * 1000
+                for d in dets:
+                    ox1, oy1, ox2, oy2 = (float(d.caixa[0]) + cx1, float(d.caixa[1]) + cy1,
+                                          float(d.caixa[2]) + cx1, float(d.caixa[3]) + cy1)
+                    if (ox2 - ox1) * (oy2 - oy1) > 0.7 * bw * bh:
+                        continue  # "objeto" do tamanho da pessoa: é a própria pessoa/cadeira
+                    achados.append({"nome": CLASSES_OBJETOS[d.classe], "confianca": round(float(d.confianca), 2), "zoom": True,
+                                    "caixa": (ox1 / w, oy1 / h, ox2 / w, oy2 / h)})
+            self._zoom[tr.cliente] = (agora, achados)
+        # resultados recentes de todos (valem até a próxima olhada)
+        saida = []
+        for t_olhou, objs in self._zoom.values():
+            if agora - t_olhou <= max(1.0, 2.5 * intervalo):
+                saida.extend(objs)
+        return saida
+
     def _registrar_eventos(self) -> None:
         novos = []
         while self.rastreador.eventos:
@@ -277,6 +325,8 @@ class Pipeline:
             "fps_ia": round(self.metricas.fps_ia, 1),
             "latencia_ms": round(self.metricas.latencia_ms),
             "inferencia_ms": round(self.metricas.inferencia_ms),
+            "zoom_ms": round(self.zoom_ms) if self.detector_zoom is not None else None,
+            "modelo_zoom": self.detector_zoom.nome_modelo if self.detector_zoom is not None else None,
             "pessoas_agora": sum(1 for tr in self.rastreador.trilhas if tr.estado == "ativa"),
             "rastreamento": dict(self.rastreador.estat),
             "zonas_ativas": sum(1 for z in self.analise.zonas.zonas if z.ativa),
