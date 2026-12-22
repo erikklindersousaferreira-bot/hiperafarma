@@ -262,7 +262,9 @@ class Pipeline:
             if p is not None and p.atendente:
                 continue
             ult = self._zoom.get(tr.cliente, (0.0, []))[0]
-            if agora - ult >= intervalo:
+            # no caixa, no atendimento e na porta é onde a sacola importa: olha mais vezes
+            importante = p is not None and (p.na_porta or bool(p.zonas_agora & {"caixa", "atendimento"}))
+            if agora - ult >= (intervalo * 0.6 if importante else intervalo):
                 candidatos.append((ult, tr))
         if candidatos:
             _ult, tr = min(candidatos, key=lambda x: x[0])

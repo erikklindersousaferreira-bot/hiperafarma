@@ -38,6 +38,7 @@ export default function AoVivo({ onBloqueado }) {
   const canvas = useRef(null);
   const ws = useRef(null);
   const meta = useRef(null);
+  const objetosRecentes = useRef([]);   // segura a caixa da sacola ~1 s pra não piscar na tela
   const ultimaImagem = useRef(null);
   const [cameras, setCameras] = useState([]);
   const [camera, setCamera] = useState("0");
@@ -144,6 +145,11 @@ export default function AoVivo({ onBloqueado }) {
         const d = JSON.parse(ev.data);
         if (d.tipo === "bloqueado") { onBloqueado(); return; }
         if (d.tipo === "quadro") {
+          const agora = performance.now();
+          const novos = (d.objetos || []).map((o) => ({ ...o, visto: agora }));
+          const perto = (a, b) => Math.abs(a.caixa[0] - b.caixa[0]) < 0.05 && Math.abs(a.caixa[1] - b.caixa[1]) < 0.05;
+          objetosRecentes.current = [...novos, ...objetosRecentes.current.filter((o) => agora - o.visto < 1000 && !novos.some((n) => perto(n, o)))];
+          d.objetos = objetosRecentes.current;
           meta.current = d;
           setQuadro(d);
           if (d.eventos?.length) setEventos((l) => [...d.eventos.slice().reverse(), ...l].slice(0, 80));

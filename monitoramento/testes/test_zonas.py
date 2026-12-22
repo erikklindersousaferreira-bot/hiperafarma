@@ -284,3 +284,36 @@ def test_ia_lenta_saida_indo_pra_porta():
     a.encerrar_pessoa(1, t)
     c = a.contadores(t)
     assert c["saidas"] == 1 and c["visitas_concluidas"] == 1
+
+
+def _passos(a, cliente, de, ate, t0, dur, ver_objeto, passo=0.2):
+    """Anda e só 'vê' a sacola nos quadros em que ver_objeto(i) é verdadeiro (simula o pisca-pisca)."""
+    n = int(dur / passo)
+    for i in range(n + 1):
+        f = i / n
+        x, y = de[0] + (ate[0] - de[0]) * f, de[1] + (ate[1] - de[1]) * f
+        objs = [{"nome": "sacola/bolsa", "caixa": (x + 0.02, y - 0.15, x + 0.06, y - 0.08)}] if ver_objeto(i) else []
+        a.atualizar([{"cliente": cliente, "pe": (x, y), "caixa": (x - 0.04, y - 0.3, x + 0.04, y), "camisa": "azul"}],
+                    W, H, t0 + i * passo, objs)
+    return t0 + dur
+
+
+def test_sacola_piscando_vira_estado_estavel():
+    a = nova_loja()
+    t = _passos(a, 1, (0.05, 0.8), (0.75, 0.25), 0, 3, lambda i: False)
+    t = _passos(a, 1, (0.75, 0.25), (0.75, 0.25), t, 8, lambda i: i > 20 and i % 3 == 0)   # recebe a sacola; vista 1 a cada 3
+    assert a.estado_pessoa(1)["objeto"] == "sacola/bolsa"
+    t = _passos(a, 1, (0.75, 0.25), (0.05, 0.8), t, 3, lambda i: False)                    # na saída nem aparece
+    a.encerrar_pessoa(1, t)
+    v = a.visitas[-1]
+    assert v.obj_saida == "sacola/bolsa" and v.obj_entrada is None and "sacola" in v.venda_motivo
+    assert any("Pegou" in x["texto"] for x in v.linha_do_tempo)
+
+
+def test_um_quadro_solto_nao_vira_sacola():
+    a = nova_loja()
+    t = _passos(a, 1, (0.05, 0.8), (0.75, 0.25), 0, 3, lambda i: False)
+    t = _passos(a, 1, (0.75, 0.25), (0.75, 0.25), t, 8, lambda i: i == 20)                 # um falso positivo
+    t = _passos(a, 1, (0.75, 0.25), (0.05, 0.8), t, 3, lambda i: False)
+    a.encerrar_pessoa(1, t)
+    assert a.visitas[-1].obj_saida is None

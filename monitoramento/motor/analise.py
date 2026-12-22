@@ -34,6 +34,12 @@ NOMES_ZONA = {"caixa": "caixa", "atendimento": "atendimento", "fila": "fila", "b
 FORA_DA_PORTA_S = 1.0       # tempo fora da área da porta pra contar entrada
 JANELA_OBJ_ENTRADA_S = 3.0  # olha se já tinha bolsa/sacola nos primeiros segundos
 JANELA_OBJ_SAIDA_S = 4.0    # e nos últimos segundos antes de sair
+# A sacola "pisca" (aparece num quadro, some no outro). Ela só vale depois de vista em vários quadros
+# de uma janela curta, e depois de confirmada fica "na mão" por um tempo mesmo sem ser vista.
+SACOLA_JANELA_S = 2.5
+SACOLA_MIN_QUADROS = 3
+SACOLA_MIN_FRACAO = 0.2
+SACOLA_MEMORIA_S = 6.0
 
 
 @dataclass
@@ -99,7 +105,9 @@ class Pessoa:
     posicoes: deque = field(default_factory=lambda: deque(maxlen=40))   # (t, pé) recentes
     # objetos (bolsa/sacola) vistos com a pessoa: (t, nome)
     objetos: deque = field(default_factory=lambda: deque(maxlen=120))
-    objeto_agora: str | None = None
+    objeto_agora: str | None = None      # o que foi visto NESTE quadro (pisca)
+    com_sacola: str | None = None        # estado estável (confirmado, com memória)
+    sacola_ate: float = 0.0
 
 
 class Analise:
@@ -275,15 +283,32 @@ class Analise:
                 melhor.objeto_agora = o["nome"]
         for p in pessoas:
             p.objetos.append((agora, p.objeto_agora))
+            self._estado_sacola(p, agora)
+
+    def _estado_sacola(self, p: Pessoa, agora: float) -> None:
+        janela = [n for (t, n) in p.objetos if agora - t <= SACOLA_JANELA_S]
+        vistos = [n for n in janela if n]
+        if len(vistos) >= SACOLA_MIN_QUADROS and len(vistos) / max(1, len(janela)) >= SACOLA_MIN_FRACAO:
+            nome = Counter(vistos).most_common(1)[0][0]
+            novo = p.com_sacola is None
+            p.com_sacola, p.sacola_ate = nome, agora + SACOLA_MEMORIA_S
             v = p.visita
-            if v and v.status == "em_andamento" and not p.atendente and p.objeto_agora:
-                if v.entrada is not None and agora <= v.entrada + JANELA_OBJ_ENTRADA_S and not v.obj_entrada:
-                    v.obj_entrada = p.objeto_agora
+            if novo and v and v.status == "em_andamento" and not p.atendente:
+                if v.entrada is not None and agora <= v.entrada + JANELA_OBJ_ENTRADA_S:
+                    v.obj_entrada = v.obj_entrada or nome
+                elif not v.obj_entrada and not v.obj_saida:
+                    v.obj_saida = nome   # pegou a sacola lá dentro (fica marcado até sair)
+                    self._linha(v, agora, f"Pegou {nome}")
+                    self._evento(agora, p.cliente, "pegou_sacola", f"pegou {nome}")
+                    self.registrar("visita", v)
+        elif p.com_sacola and agora > p.sacola_ate:
+            p.com_sacola = None
 
     def _objeto_na_saida(self, p: Pessoa, t_saida: float) -> str | None:
+        if p.com_sacola:
+            return p.com_sacola
         nomes = [n for (t, n) in p.objetos if n and t_saida - JANELA_OBJ_SAIDA_S <= t <= t_saida + 0.5]
-        # precisa aparecer em mais de um quadro (evita um falso positivo solto)
-        return Counter(nomes).most_common(1)[0][0] if len(nomes) >= 2 else None
+        return Counter(nomes).most_common(1)[0][0] if len(nomes) >= SACOLA_MIN_QUADROS else None
 
     # ---- atendimento (cliente perto de um atendente) ---------------------------------------
     def _interacoes(self, pessoas: list[Pessoa], agora: float) -> None:
@@ -312,7 +337,8 @@ class Analise:
     # ---- compra provável -------------------------------------------------------------------
     def _avaliar_venda(self, p: Pessoa, v: Visita) -> None:
         t = v.saida or self.relogio()
-        v.obj_saida = self._objeto_na_saida(p, t)
+        # vale a sacola pega lá dentro (já confirmada) ou a vista na hora de sair
+        v.obj_saida = v.obj_saida or self._objeto_na_saida(p, t)
         minimo = self._c("venda_caixa_min_s", 5)
         caixa = v.tempos.get("caixa", 0) >= minimo
         atend = v.interacao_s >= self._c("interacao_min_s", 2) or v.tempos.get("atendimento", 0) >= minimo
@@ -353,9 +379,8 @@ class Analise:
             p.visita = self._nova_visita(p.cliente, oc.t)
             self._linha(p.visita, oc.t, f"Entrada identificada ({z.nome})")
             self._evento(oc.t, p.cliente, "entrada", f"entrou pela {z.nome}")
-            ja = [n for (t, n) in p.objetos if n and oc.t - 1.0 <= t]   # já estava com bolsa/sacola?
-            if ja:
-                p.visita.obj_entrada = ja[-1]
+            if p.com_sacola:                       # já estava com bolsa/sacola?
+                p.visita.obj_entrada = p.com_sacola
             self.registrar("visita", p.visita)
         elif oc.tipo == "saida":
             if p.atendente:
@@ -442,7 +467,7 @@ class Analise:
             "zonas": sorted(p.zonas_agora),
             "na_loja": aberta,
             "visita": p.visita.numero if p.visita else None,
-            "objeto": p.objeto_agora,
+            "objeto": p.com_sacola,
             "atendido": aberta and p.visita.atendido_avisado,
         }
 
