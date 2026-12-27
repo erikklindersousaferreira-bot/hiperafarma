@@ -436,15 +436,131 @@ const Modal = ({ title, onClose, children, width = 560 }) => {
   );
 };
 
-const PdfViewerOverlay = ({ html, onClose }) => {
+// Bibliotecas de PDF (MIT) carregadas só quando alguém pede o PDF — não pesam no sistema.
+const carregarScript = (src) => new Promise((ok, erro) => {
+  if (document.querySelector(`script[src="${src}"]`)) { ok(); return; }
+  const s = document.createElement("script");
+  s.src = src; s.async = true;
+  s.onload = () => ok();
+  s.onerror = () => erro(new Error("Sem internet para gerar o PDF."));
+  document.head.appendChild(s);
+});
+
+// Gera um PDF de verdade (A4) a partir do HTML do documento, sem depender da impressão do navegador.
+// Usado no celular, onde "imprimir" dentro do sistema não funciona.
+const gerarArquivoPdf = async (html, nome) => {
+  await carregarScript("https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js");
+  await carregarScript("https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js");
+  const LARGURA = 794; // A4 em pixels (96 dpi)
+  const quadro = document.createElement("iframe");
+  quadro.style.cssText = `position:fixed;left:-10000px;top:0;width:${LARGURA}px;height:1123px;border:0;`;
+  document.body.appendChild(quadro);
+  try {
+    await new Promise((ok) => { quadro.onload = ok; quadro.srcdoc = html; });
+    const doc = quadro.contentDocument;
+    // espera as imagens (logo) e as fontes
+    await Promise.all([...doc.images].map((img) => (img.complete ? null : new Promise((ok) => { img.onload = ok; img.onerror = ok; }))));
+    if (doc.fonts?.ready) await doc.fonts.ready;
+    const alvo = doc.body;
+    const canvas = await window.html2canvas(alvo, {
+      scale: 2, useCORS: true, backgroundColor: "#FFFFFF",
+      width: LARGURA, windowWidth: LARGURA, windowHeight: alvo.scrollHeight,
+    });
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
+    const largMm = 210, altMm = 297, margem = 8;
+    const util = altMm - margem * 2;
+    const pxPorMm = canvas.width / (largMm - margem * 2);
+    const altPagPx = Math.floor(util * pxPorMm);
+    // onde dá pra cortar a página sem partir uma linha ao meio, e onde o documento pede página nova
+    const escala = canvas.width / LARGURA;
+    const topoBody = alvo.getBoundingClientRect().top;
+    const cortes = [...doc.querySelectorAll("tr, .lab-header, .footer, h1, h2, h3, p, .lab-section")]
+      .map((el) => Math.round((el.getBoundingClientRect().bottom - topoBody) * escala));
+    const forcados = [...doc.querySelectorAll("*")]
+      .filter((el) => { const cs = doc.defaultView.getComputedStyle(el); return cs.breakBefore === "page" || cs.pageBreakBefore === "always"; })
+      .map((el) => Math.round((el.getBoundingClientRect().top - topoBody) * escala));
+    const paginas = [];
+    for (let y = 0; y < canvas.height;) {
+      const limite = y + altPagPx;
+      // quebra pedida pelo documento (novo laboratório), mas sem deixar uma página quase vazia
+      const forcado = forcados.filter((f) => f > y + altPagPx * 0.25 && f <= limite).sort((a, b) => a - b)[0];
+      let fim;
+      if (forcado) fim = forcado;
+      else if (limite >= canvas.height) fim = canvas.height;
+      else {
+        const bons = cortes.filter((c) => c > y + altPagPx * 0.5 && c <= limite);
+        fim = bons.length ? Math.max(...bons) : limite;
+      }
+      paginas.push([y, fim]);
+      y = fim;
+    }
+    for (let pag = 0; pag < paginas.length; pag++) {
+      const [y, fim] = paginas[pag];
+      const fatia = document.createElement("canvas");
+      fatia.width = canvas.width;
+      fatia.height = fim - y;
+      fatia.getContext("2d").drawImage(canvas, 0, y, canvas.width, fatia.height, 0, 0, canvas.width, fatia.height);
+      if (pag > 0) pdf.addPage();
+      pdf.addImage(fatia.toDataURL("image/jpeg", 0.92), "JPEG", margem, margem, largMm - margem * 2, fatia.height / pxPorMm);
+    }
+    return new File([pdf.output("blob")], `${nome}.pdf`, { type: "application/pdf" });
+  } finally {
+    quadro.remove();
+  }
+};
+
+const PdfViewerOverlay = ({ html, onClose, nome = "pedido-hiperafarma" }) => {
   const iframeRef = useRef(null);
+  const isMobile = useMobile();
+  const [arquivo, setArquivo] = useState(null);
+  const [gerando, setGerando] = useState(false);
+  const [erroPdf, setErroPdf] = useState("");
+  // No celular a impressão automática dentro do quadro não funciona (imprime a tela errada ou nada):
+  // mostra o documento sem disparar a impressão e oferece o PDF de verdade.
+  const htmlTela = isMobile ? html.replace(/<script>window\.onload = function\(\) \{ window\.print\(\); \}<\/script>/g, "") : html;
+
+  const baixar = (file) => {
+    const url = URL.createObjectURL(file);
+    const a = document.createElement("a");
+    a.href = url; a.download = file.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+
+  const enviar = async (file) => {
+    // celular: abre o "Compartilhar" (WhatsApp, e-mail, salvar, imprimir...)
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: file.name }); return; } catch (e) { if (e?.name === "AbortError") return; }
+    }
+    baixar(file);
+  };
+
+  const gerarPdf = async () => {
+    setGerando(true); setErroPdf("");
+    try {
+      const file = await gerarArquivoPdf(htmlTela, nome);
+      setArquivo(file);
+      if (!isMobile) baixar(file); // no computador já baixa; no celular aparece o botão Enviar (precisa de um toque)
+    } catch (e) {
+      setErroPdf(e.message || "Não foi possível gerar o PDF.");
+    }
+    setGerando(false);
+  };
+
   return (
     <div style={{ position: "fixed", inset: 0, background: C.branco, zIndex: 2000, display: "flex", flexDirection: "column" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8, padding: "10px 14px", borderBottom: `1px solid ${C.cinzaE}`, flexShrink: 0 }}>
-        <Btn onClick={() => iframeRef.current?.contentWindow?.print()} outline cor={C.azul} small>Imprimir</Btn>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap", gap: 8, padding: "10px 14px", borderBottom: `1px solid ${C.cinzaE}`, flexShrink: 0 }}>
+        {erroPdf ? <span style={{ fontSize: 12, color: C.vermelho, marginRight: "auto" }}>{erroPdf}</span> : null}
+        {!isMobile ? <Btn onClick={() => iframeRef.current?.contentWindow?.print()} outline cor={C.azul} small>Imprimir</Btn> : null}
+        {arquivo && isMobile ? (
+          <Btn onClick={() => enviar(arquivo)} cor={C.azul} small>Enviar / salvar PDF</Btn>
+        ) : (
+          <Btn onClick={gerarPdf} disabled={gerando} outline={!isMobile} cor={C.azul} small>{gerando ? "Gerando PDF…" : isMobile ? "Gerar PDF" : "Baixar PDF"}</Btn>
+        )}
         <button onClick={onClose} style={{ background: C.cinzaF, border: "none", cursor: "pointer", color: C.cinzaT, padding: 10, borderRadius: 8, display: "flex" }}><Icon name="fechar" size={20} /></button>
       </div>
-      <iframe ref={iframeRef} title="Documento" srcDoc={html} style={{ flex: 1, width: "100%", border: "none" }} />
+      <iframe ref={iframeRef} title="Documento" srcDoc={htmlTela} style={{ flex: 1, width: "100%", border: "none" }} />
     </div>
   );
 };
