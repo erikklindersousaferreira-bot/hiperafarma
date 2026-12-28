@@ -544,6 +544,21 @@ const PdfViewerOverlay = ({ html, onClose, nome = "pedido-hiperafarma" }) => {
   const [arquivo, setArquivo] = useState(null);
   const [gerando, setGerando] = useState(false);
   const [erroPdf, setErroPdf] = useState("");
+  // No celular o documento (largura de folha A4) é encolhido pra caber na tela, sem arrastar pro lado
+  const caixaRef = useRef(null);
+  const [encaixe, setEncaixe] = useState({ escala: 1, altura: 0 });
+  const LARG_DOC = 794;
+  const ajustar = () => {
+    const doc = iframeRef.current?.contentDocument;
+    const larg = caixaRef.current?.clientWidth || window.innerWidth;
+    if (!doc) return;
+    setEncaixe({ escala: Math.min(1, larg / LARG_DOC), altura: doc.documentElement.scrollHeight });
+  };
+  useEffect(() => {
+    if (!isMobile) return undefined;
+    window.addEventListener("resize", ajustar);
+    return () => window.removeEventListener("resize", ajustar);
+  }, [isMobile]);
   // No celular a impressão automática dentro do quadro não funciona (imprime a tela errada ou nada):
   // mostra o documento sem disparar a impressão e oferece o PDF de verdade.
   const htmlTela = isMobile ? html.replace(/<script>window\.onload = function\(\) \{ window\.print\(\); \}<\/script>/g, "") : html;
@@ -588,7 +603,16 @@ const PdfViewerOverlay = ({ html, onClose, nome = "pedido-hiperafarma" }) => {
         )}
         <button onClick={onClose} style={{ background: C.cinzaF, border: "none", cursor: "pointer", color: C.cinzaT, padding: 10, borderRadius: 8, display: "flex" }}><Icon name="fechar" size={20} /></button>
       </div>
-      <iframe ref={iframeRef} title="Documento" srcDoc={htmlTela} style={{ flex: 1, width: "100%", border: "none" }} />
+      {isMobile ? (
+        <div ref={caixaRef} style={{ flex: 1, overflowY: "auto", overflowX: "hidden", background: "#E8ECF4" }}>
+          <div style={{ width: LARG_DOC * encaixe.escala, height: (encaixe.altura || 1123) * encaixe.escala, margin: "0 auto", background: "#FFFFFF" }}>
+            <iframe ref={iframeRef} title="Documento" srcDoc={htmlTela} onLoad={ajustar} scrolling="no"
+              style={{ width: LARG_DOC, height: encaixe.altura || 1123, border: "none", transform: `scale(${encaixe.escala})`, transformOrigin: "top left", display: "block" }} />
+          </div>
+        </div>
+      ) : (
+        <iframe ref={iframeRef} title="Documento" srcDoc={htmlTela} style={{ flex: 1, width: "100%", border: "none" }} />
+      )}
     </div>
   );
 };
