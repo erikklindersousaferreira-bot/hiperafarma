@@ -4,9 +4,11 @@ import { rpc, temPermissao } from "./api";
 import { useTratarErro } from "./Shell";
 import { T, Botao, Campo, Cartao, Tabela, Titulo, Aviso, Carregando, Etiqueta, Janela, campoEstilo, dataHora } from "./ui";
 
-const ACOES = { criar: "Criou", editar: "Editou", registrar: "Registrou", corrigir: "Corrigiu", estornar: "Estornou", permissao: "Mudou permissão" };
+const ACOES = { criar: "Criou", editar: "Editou", registrar: "Registrou", corrigir: "Corrigiu", estornar: "Estornou", permissao: "Mudou permissão",
+  verificar: "Verificou", atender: "Atendeu", recusar: "Não atendeu", cancelar: "Cancelou" };
 const TIPOS_MOV = { entrada: "Entrada na central", distribuicao: "Envio para farmácia", compra_local: "Compra da farmácia", ajuste: "Ajuste de saldo" };
-const ENTIDADES = { material: "material", movimento: "movimentação", categoria: "categoria", fornecedor: "fornecedor", usuario: "usuário" };
+const ENTIDADES = { material: "material", movimento: "movimentação", categoria: "categoria", fornecedor: "fornecedor", usuario: "usuário",
+  perfil: "perfil de farmácia", alerta: "alerta de consumo", solicitacao: "pedido de material" };
 
 export default function Configuracoes() {
   const [aba, setAba] = useState("materiais");
@@ -14,14 +16,14 @@ export default function Configuracoes() {
     <div>
       <Titulo titulo="Configurações" subtitulo="Cadastros de apoio e registro de tudo que foi alterado na Plataforma." />
       <div role="tablist" style={{ display: "flex", gap: 18, borderBottom: `1px solid ${T.linha}`, marginBottom: 16 }}>
-        {[["materiais", "Categorias e fornecedores"], ["auditoria", "Auditoria"]].map(([id, l]) => (
+        {[["materiais", "Categorias e fornecedores"], ["perfis", "Perfil das farmácias"], ["auditoria", "Auditoria"]].map(([id, l]) => (
           <button key={id} type="button" role="tab" aria-selected={aba === id} onClick={() => setAba(id)} style={{
             background: "none", border: "none", padding: "8px 0", marginBottom: -1, cursor: "pointer", fontFamily: "inherit", fontSize: 13.5,
             fontWeight: aba === id ? 700 : 500, color: aba === id ? T.azul : T.textoSec, borderBottom: `2px solid ${aba === id ? T.azul : "transparent"}`,
           }}>{l}</button>
         ))}
       </div>
-      {aba === "materiais" ? <CadastrosMateriais /> : <Auditoria />}
+      {aba === "materiais" ? <CadastrosMateriais /> : aba === "perfis" ? <PerfisFarmacias /> : <Auditoria />}
     </div>
   );
 }
@@ -129,6 +131,65 @@ function Auditoria() {
             ]} />
         </Cartao>
       )}
+    </div>
+  );
+}
+
+// Perfil das farmácias em uma tabela só: muda e salva na hora.
+const PORTES = [["pequena", "Pequena"], ["media", "Média"], ["grande", "Grande"]];
+const MOVIMENTOS = [["baixo", "Baixo"], ["medio", "Médio"], ["alto", "Alto"]];
+
+function PerfisFarmacias() {
+  const [base, setBase] = useState(null);
+  const [perfis, setPerfis] = useState({});
+  const [erro, setErro] = useState("");
+  const [salvo, setSalvo] = useState("");
+  const tratar = useTratarErro(setErro);
+  const podeEditar = temPermissao("materiais", "editar");
+  useEffect(() => {
+    if (!temPermissao("materiais")) return;
+    Promise.all([rpc("mat_dados_base"), rpc("mat_dados_consumo", { p_dias: 30 })])
+      .then(([b, c]) => { setBase(b); setPerfis(Object.fromEntries(c.perfis.map((p) => [p.farmacia_id, p]))); })
+      .catch(tratar);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!temPermissao("materiais")) return <Aviso tom="alerta">Você não tem acesso ao Controle de materiais.</Aviso>;
+  if (!base) return erro ? <Aviso>{erro}</Aviso> : <Carregando />;
+
+  const salvar = async (farmacia_id, campo, valor) => {
+    const novo = { porte: "", funcionarios: "", movimento: "", ...perfis[farmacia_id], [campo]: valor };
+    setPerfis((p) => ({ ...p, [farmacia_id]: novo }));
+    setErro(""); setSalvo("");
+    try {
+      await rpc("mat_perfil_salvar", { p_dados: { farmacia_id, porte: novo.porte || "", movimento: novo.movimento || "", funcionarios: novo.funcionarios == null ? "" : String(novo.funcionarios) } });
+      setSalvo(base.farmacias.find((f) => f.id === farmacia_id)?.nome || "");
+    } catch (e) { tratar(e); }
+  };
+  const sel = { ...campoEstilo, height: 32, width: 130 };
+  return (
+    <div style={{ display: "grid", gap: 12 }}>
+      <p style={{ margin: 0, fontSize: 13.5, color: T.textoSec, lineHeight: 1.5 }}>
+        Preencha uma vez. Os alertas de consumo só comparam farmácias do mesmo porte, e por funcionário quando o número é informado.
+      </p>
+      <Aviso>{erro}</Aviso>
+      {salvo ? <Aviso tom="ok">Salvo: {salvo}</Aviso> : null}
+      <Cartao sem_padding>
+        <Tabela linhas={base.farmacias} vazio="Nenhuma farmácia ativa."
+          colunas={[
+            { titulo: "Farmácia", valor: (f) => <span style={{ fontWeight: 600 }}>{f.nome}</span> },
+            { titulo: "Porte", valor: (f) => (
+              <select value={perfis[f.id]?.porte || ""} disabled={!podeEditar} onChange={(e) => salvar(f.id, "porte", e.target.value)} aria-label={`Porte de ${f.nome}`} style={sel}>
+                <option value="">—</option>{PORTES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>) },
+            { titulo: "Funcionários", valor: (f) => (
+              <input defaultValue={perfis[f.id]?.funcionarios ?? ""} disabled={!podeEditar} inputMode="numeric" aria-label={`Funcionários de ${f.nome}`}
+                onBlur={(e) => { const v = e.target.value.replace(/\D/g, ""); if (String(perfis[f.id]?.funcionarios ?? "") !== v) salvar(f.id, "funcionarios", v); }}
+                style={{ ...campoEstilo, height: 32, width: 80 }} />) },
+            { titulo: "Movimento de clientes", valor: (f) => (
+              <select value={perfis[f.id]?.movimento || ""} disabled={!podeEditar} onChange={(e) => salvar(f.id, "movimento", e.target.value)} aria-label={`Movimento de ${f.nome}`} style={sel}>
+                <option value="">—</option>{MOVIMENTOS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>) },
+          ]} />
+      </Cartao>
     </div>
   );
 }

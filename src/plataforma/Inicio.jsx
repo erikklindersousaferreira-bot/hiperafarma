@@ -8,7 +8,8 @@ export default function Inicio({ modulos, irPara, usuario, resumo }) {
   const [mat, setMat] = useState(null);
   useEffect(() => {
     if (!sessaoAtual() || !temPermissao("materiais")) return;
-    rpc("mat_painel", {}).then(setMat).catch(() => setMat(null));
+    Promise.all([rpc("mat_painel", {}), rpc("mat_solicitacoes_listar", { p_status: "pendente" }).catch(() => [])])
+      .then(([p, sol]) => setMat({ ...p, pedidos: sol.length })).catch(() => setMat(null));
   }, []);
 
   const hora = new Date().getHours();
@@ -22,6 +23,7 @@ export default function Inicio({ modulos, irPara, usuario, resumo }) {
       { rotulo: "manutenções abertas", valor: resumo.manutencoes },
     ],
     materiais: mat ? [
+      { rotulo: "pedidos das farmácias", valor: mat.pedidos, alerta: mat.pedidos > 0 ? "aguardando envio" : null },
       { rotulo: "enviado este mês", valor: moeda(mat.custo_distribuido) },
       { rotulo: "estoque baixo", valor: mat.estoque_baixo.length },
     ] : [],

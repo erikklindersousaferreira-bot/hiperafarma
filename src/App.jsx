@@ -7,6 +7,7 @@ const ModuloMateriais = lazy(() => import("./plataforma/Materiais.jsx"));
 const ModuloUsuarios = lazy(() => import("./plataforma/Usuarios.jsx"));
 const ModuloConfiguracoes = lazy(() => import("./plataforma/Configuracoes.jsx"));
 const InicioPlataforma = lazy(() => import("./plataforma/Inicio.jsx"));
+const PedirMateriais = lazy(() => import("./plataforma/PedirMateriais.jsx"));
 
 // =============================================
 // CONFIGURAÇÃO SUPABASE
@@ -982,6 +983,7 @@ const Sidebar = ({ ativo, setAtivo, isDono, farmacia, onSair, isOpen, onClose, a
     { id: "nova-solicitacao", label: "Nova Solicitação", icon: "mais" },
     { id: "manutencao-farm", label: "Manutenção", icon: "manutencao" },
     { id: "previsao-farm", label: "Previsão", icon: "previsao" },
+    { id: "materiais-farm", label: "Materiais", icon: "deposito" },
   ];
   const menu = isDono ? menuDono : menuFarmacia;
   const handleNav = (id) => { setAtivo(id); if (isMobile && onClose) onClose(); };
@@ -1079,6 +1081,7 @@ const BottomNav = ({ ativo, setAtivo, isDono }) => {
     { id: "nova-solicitacao", label: "Novo", icon: "mais" },
     { id: "manutencao-farm", label: "Manutenção", icon: "manutencao" },
     { id: "previsao-farm", label: "Previsão", icon: "previsao" },
+    { id: "materiais-farm", label: "Materiais", icon: "deposito" },
   ];
   const menu = isDono ? menuDono : menuFarm;
   return (
@@ -4314,7 +4317,8 @@ export default function App() {
         case "previsao": return <Previsao isDono={true} farmacias={farmacias} laboratorios={laboratorios} />;
         case "graficos": return <Relatorios farmacias={farmacias} laboratorios={laboratorios} />;
         // ---- Plataforma: módulos novos (permissão conferida no banco) ----
-        case "mat-painel": case "mat-materiais": case "mat-entradas": case "mat-distribuicao": case "mat-farmacias":
+        case "mat-painel": case "mat-reposicao": case "mat-alertas": case "mat-previsao":
+        case "mat-materiais": case "mat-entradas": case "mat-distribuicao": case "mat-farmacias":
           return (
             <IsolarModulo>
               <ExigeSessao usuario={usuario} modulo="materiais">
@@ -4342,6 +4346,13 @@ export default function App() {
         case "nova-solicitacao": return <SolicitacoesTabs farmaciaId={usuario.id} laboratorios={laboratorios} itensIniciais={itensRepetir} onConsumirItensIniciais={() => setItensRepetir(null)} onSalvo={() => { setAtivo("meus-pedidos"); carregarDados(); }} />;
         case "manutencao-farm": return <ManutencaoFarmacia farmaciaId={usuario.id} />;
         case "previsao-farm": return <Previsao farmaciaId={usuario.id} isDono={false} farmacias={farmacias} laboratorios={laboratorios} />;
+        case "materiais-farm": return (
+          <IsolarModulo>
+            <ExigeSessao usuario={usuario} modulo={null}>
+              <Suspense fallback={<p style={{ color: C.cinzaT }}>Carregando…</p>}><PedirMateriais /></Suspense>
+            </ExigeSessao>
+          </IsolarModulo>
+        );
         default: return null;
       }
     }

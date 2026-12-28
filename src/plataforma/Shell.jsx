@@ -30,12 +30,15 @@ export function modulosPlataforma({ usuario, aguardandoDeposito = 0 }) {
     },
     verMateriais && {
       id: "materiais", curto: "Materiais", titulo: "Controle de materiais", icone: "materiais", inicio: "mat-painel",
-      descricao: "Materiais de consumo interno: compras, envios às farmácias e custos.",
+      descricao: "Materiais de consumo interno: pedidos das farmácias, reposição, alertas e custos.",
       itens: [
         { id: "mat-painel", rotulo: "Painel", icone: "painel" },
+        { id: "mat-reposicao", rotulo: "Reposição", icone: "envio" },
+        { id: "mat-alertas", rotulo: "Alertas", icone: "alerta" },
+        { id: "mat-previsao", rotulo: "Previsão", icone: "previsao" },
         { id: "mat-materiais", rotulo: "Materiais", icone: "materiais" },
         { id: "mat-entradas", rotulo: "Entradas", icone: "entrada" },
-        { id: "mat-distribuicao", rotulo: "Distribuição", icone: "envio" },
+        { id: "mat-distribuicao", rotulo: "Distribuição", icone: "deposito" },
         { id: "mat-farmacias", rotulo: "Por farmácia", icone: "farmacia" },
       ],
     },
@@ -215,7 +218,7 @@ export function ExigeSessao({ usuario, modulo, nivel = "ver", children }) {
   const [enviando, setEnviando] = useState(false);
   const sessao = sessaoAtual();
 
-  if (sessao && !temPermissao(modulo, nivel)) {
+  if (sessao && modulo && !temPermissao(modulo, nivel)) {
     return (
       <div style={{ maxWidth: 480, background: T.branco, border: `1px solid ${T.linha}`, borderRadius: 12, padding: 24 }}>
         <Icone nome="cadeado" tamanho={22} cor={T.textoSec} />
