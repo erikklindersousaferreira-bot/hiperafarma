@@ -1,5 +1,12 @@
-import { useState, useEffect, useMemo, useCallback, useRef, createContext, useContext } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef, createContext, useContext, lazy, Suspense } from "react";
 import { ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, LabelList } from "recharts";
+// Plataforma HiperaFarma (área administrativa). O fluxo das farmácias não usa nada disso.
+import { platEntrar, platSair } from "./plataforma/api";
+import { SidebarPlataforma, CabecalhoPlataforma, gruposMenu, tituloDaPagina, ExigeSessao, IsolarModulo } from "./plataforma/Shell";
+const ModuloMateriais = lazy(() => import("./plataforma/Materiais.jsx"));
+const ModuloUsuarios = lazy(() => import("./plataforma/Usuarios.jsx"));
+const ModuloConfiguracoes = lazy(() => import("./plataforma/Configuracoes.jsx"));
+const VisaoMateriais = lazy(() => import("./plataforma/VisaoMateriais.jsx"));
 
 // =============================================
 // CONFIGURAÇÃO SUPABASE
@@ -605,7 +612,9 @@ const Login = ({ onLogin }) => {
       const dados = await sb(`farmacias?usuario=eq.${encodeURIComponent(usuario)}&senha_hash=eq.${encodeURIComponent(senha)}&ativa=eq.true`);
       if (dados.length === 0) { setErro("Usuário ou senha incorretos."); setLoading(false); return; }
       const farmacia = dados[0];
-      onLogin({ ...farmacia, isDono: farmacia.usuario === "admin" });
+      // Sessão da Plataforma (permissões conferidas no banco). Se falhar, o login normal segue igual.
+      const plat = await platEntrar(usuario, senha);
+      onLogin({ ...farmacia, isDono: farmacia.usuario === "admin" || !!plat?.permissoes?.plataforma });
     } catch {
       setErro("Erro ao conectar. Tente novamente.");
     }
@@ -1059,10 +1068,10 @@ const TopBar = ({ onMenuOpen }) => (
 
 const BottomNav = ({ ativo, setAtivo, isDono }) => {
   const menuDono = [
-    { id: "dashboard", label: "Painel", icon: "home" },
+    { id: "dashboard", label: "Visão geral", icon: "home" },
     { id: "pedidos", label: "Pedidos", icon: "pedidos" },
+    { id: "deposito", label: "Depósito", icon: "deposito" },
     { id: "farmacias", label: "Farmácias", icon: "farmacias" },
-    { id: "estoque-farmacias", label: "Estoque", icon: "deposito" },
     { id: "graficos", label: "Relatórios", icon: "grafico" },
   ];
   const menuFarm = [
@@ -1117,8 +1126,8 @@ const Dashboard = ({ stats, pedidos, manutencoes, farmacias, aguardandoDeposito 
 
   return (
     <div>
-      <h2 style={{ margin: "0 0 4px", fontSize: 26, fontWeight: 800, color: C.preto }}>Painel Central</h2>
-      <p style={{ margin: "0 0 28px", color: C.cinzaT, fontSize: 14 }}>Visão geral da rede Hiperafarma</p>
+      <h2 style={{ margin: "0 0 4px", fontSize: 26, fontWeight: 800, color: C.preto }}>Visão geral</h2>
+      <p style={{ margin: "0 0 28px", color: C.cinzaT, fontSize: 14 }}>Rede HiperaFarma: pedidos, depósito e manutenções</p>
 
       {aguardandoDeposito > 0 && (
         <div onClick={onIrDeposito} style={{
@@ -4191,6 +4200,8 @@ export default function App() {
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [itensRepetir, setItensRepetir] = useState(null);
+  const [paramsPagina, setParamsPagina] = useState(null);
+  const irPara = useCallback((id, params = null) => { setParamsPagina(params); setAtivo(id); window.scrollTo(0, 0); }, []);
 
   const repetirPedido = (itensForm) => {
     setItensRepetir(itensForm);
@@ -4233,6 +4244,7 @@ export default function App() {
 
   const fazerLogout = () => {
     localStorage.removeItem("hiperafarma_usuario");
+    platSair();
     setUsuario(null);
   };
 
@@ -4281,7 +4293,12 @@ export default function App() {
   const renderConteudo = () => {
     if (usuario.isDono) {
       switch (ativo) {
-        case "dashboard": return <Dashboard stats={stats} pedidos={pedidos} manutencoes={manutencoes} farmacias={farmacias} aguardandoDeposito={aguardandoDeposito} onIrDeposito={() => setAtivo("deposito")} />;
+        case "dashboard": return (
+          <>
+            <Dashboard stats={stats} pedidos={pedidos} manutencoes={manutencoes} farmacias={farmacias} aguardandoDeposito={aguardandoDeposito} onIrDeposito={() => setAtivo("deposito")} />
+            <IsolarModulo><Suspense fallback={null}><VisaoMateriais irPara={irPara} /></Suspense></IsolarModulo>
+          </>
+        );
         case "pedidos": return <PedidosDono pedidos={pedidos} farmacias={farmacias} laboratorios={laboratorios} onAtualizar={carregarDados} />;
         case "deposito": return <Deposito pedidos={pedidos} farmacias={farmacias} onAtualizar={carregarDados} />;
         case "manutencoes": return <ManutencoesDono farmacias={farmacias} />;
@@ -4291,6 +4308,27 @@ export default function App() {
         case "produtos": return <GerenciarProdutos laboratorios={laboratorios} />;
         case "previsao": return <Previsao isDono={true} farmacias={farmacias} laboratorios={laboratorios} />;
         case "graficos": return <Relatorios farmacias={farmacias} laboratorios={laboratorios} />;
+        // ---- Plataforma: módulos novos (permissão conferida no banco) ----
+        case "mat-painel": case "mat-materiais": case "mat-entradas": case "mat-distribuicao": case "mat-farmacias":
+          return (
+            <IsolarModulo>
+              <ExigeSessao usuario={usuario} modulo="materiais">
+                <Suspense fallback={<p style={{ color: C.cinzaT }}>Carregando…</p>}>
+                  <ModuloMateriais key={ativo + JSON.stringify(paramsPagina)} pagina={ativo} params={paramsPagina} irPara={irPara} />
+                </Suspense>
+              </ExigeSessao>
+            </IsolarModulo>
+          );
+        case "usuarios": case "configuracoes":
+          return (
+            <IsolarModulo>
+              <ExigeSessao usuario={usuario} modulo="plataforma" nivel="admin">
+                <Suspense fallback={<p style={{ color: C.cinzaT }}>Carregando…</p>}>
+                  {ativo === "usuarios" ? <ModuloUsuarios /> : <ModuloConfiguracoes />}
+                </Suspense>
+              </ExigeSessao>
+            </IsolarModulo>
+          );
         default: return null;
       }
     } else {
@@ -4304,27 +4342,39 @@ export default function App() {
     }
   };
 
+  // Administração = Plataforma HiperaFarma (menu por módulos). Farmácias = mesma tela de sempre.
+  const grupos = usuario.isDono ? gruposMenu({ usuario, aguardandoDeposito }) : null;
+  const pagina = grupos ? tituloDaPagina(grupos, ativo) : null;
+
   return (
     <MobileCtx.Provider value={isMobile}>
       <div style={{ display: "flex", minHeight: "100vh", background: C.cinzaF, fontFamily: "'Inter', sans-serif" }}>
         {isMobile && <TopBar onMenuOpen={() => setSidebarOpen(true)} />}
-        <Sidebar
-          ativo={ativo} setAtivo={setAtivo} isDono={usuario.isDono}
-          farmacia={usuario} onSair={fazerLogout}
-          isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)}
-          aguardandoDeposito={usuario.isDono ? aguardandoDeposito : 0}
-        />
-        <main style={{
-          flex: 1,
-          padding: isMobile ? "16px 12px" : 32,
-          overflowY: "auto",
-          marginTop: isMobile ? 56 : 0,
-          paddingBottom: isMobile ? 76 : 32,
-          minWidth: 0,
-        }}>
-          {carregando && !pedidos.length ? <p style={{ color: C.cinzaT }}>Carregando...</p> : renderConteudo()}
-        </main>
-        {isMobile && <BottomNav ativo={ativo} setAtivo={setAtivo} isDono={usuario.isDono} />}
+        {usuario.isDono ? (
+          <SidebarPlataforma grupos={grupos} ativo={ativo} setAtivo={(id) => irPara(id)} usuario={usuario} onSair={fazerLogout}
+            celular={isMobile} aberto={sidebarOpen} aoFechar={() => setSidebarOpen(false)} />
+        ) : (
+          <Sidebar
+            ativo={ativo} setAtivo={setAtivo} isDono={usuario.isDono}
+            farmacia={usuario} onSair={fazerLogout}
+            isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)}
+            aguardandoDeposito={0}
+          />
+        )}
+        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+          {usuario.isDono && !isMobile ? <CabecalhoPlataforma grupo={pagina.grupo} titulo={pagina.titulo} usuario={usuario} /> : null}
+          <main style={{
+            flex: 1,
+            padding: isMobile ? "16px 12px" : usuario.isDono ? "24px 28px" : 32,
+            overflowY: "auto",
+            marginTop: isMobile ? 56 : 0,
+            paddingBottom: isMobile ? 76 : 32,
+            minWidth: 0,
+          }}>
+            {carregando && !pedidos.length ? <p style={{ color: C.cinzaT }}>Carregando...</p> : renderConteudo()}
+          </main>
+        </div>
+        {isMobile && <BottomNav ativo={ativo} setAtivo={usuario.isDono ? (id) => irPara(id) : setAtivo} isDono={usuario.isDono} />}
       </div>
     </MobileCtx.Provider>
   );
