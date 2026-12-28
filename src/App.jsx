@@ -2,11 +2,11 @@ import { useState, useEffect, useMemo, useCallback, useRef, createContext, useCo
 import { ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, LabelList } from "recharts";
 // Plataforma HiperaFarma (área administrativa). O fluxo das farmácias não usa nada disso.
 import { platEntrar, platSair } from "./plataforma/api";
-import { SidebarPlataforma, CabecalhoPlataforma, gruposMenu, tituloDaPagina, ExigeSessao, IsolarModulo } from "./plataforma/Shell";
+import { SidebarPlataforma, CabecalhoPlataforma, BarraInferiorPlataforma, modulosPlataforma, tituloDaPagina, ExigeSessao, IsolarModulo } from "./plataforma/Shell";
 const ModuloMateriais = lazy(() => import("./plataforma/Materiais.jsx"));
 const ModuloUsuarios = lazy(() => import("./plataforma/Usuarios.jsx"));
 const ModuloConfiguracoes = lazy(() => import("./plataforma/Configuracoes.jsx"));
-const VisaoMateriais = lazy(() => import("./plataforma/VisaoMateriais.jsx"));
+const InicioPlataforma = lazy(() => import("./plataforma/Inicio.jsx"));
 
 // =============================================
 // CONFIGURAÇÃO SUPABASE
@@ -1126,8 +1126,8 @@ const Dashboard = ({ stats, pedidos, manutencoes, farmacias, aguardandoDeposito 
 
   return (
     <div>
-      <h2 style={{ margin: "0 0 4px", fontSize: 26, fontWeight: 800, color: C.preto }}>Visão geral</h2>
-      <p style={{ margin: "0 0 28px", color: C.cinzaT, fontSize: 14 }}>Rede HiperaFarma: pedidos, depósito e manutenções</p>
+      <h2 style={{ margin: "0 0 4px", fontSize: 26, fontWeight: 800, color: C.preto }}>Painel de pedidos</h2>
+      <p style={{ margin: "0 0 28px", color: C.cinzaT, fontSize: 14 }}>Pedidos, depósito e manutenções da rede</p>
 
       {aguardandoDeposito > 0 && (
         <div onClick={onIrDeposito} style={{
@@ -4223,7 +4223,7 @@ export default function App() {
           const dados = await sb(`farmacias?id=eq.${u.id}&ativa=eq.true`);
           if (dados.length > 0) {
             setUsuario(u);
-            setAtivo(u.isDono ? "dashboard" : "meus-pedidos");
+            setAtivo(u.isDono ? "inicio" : "meus-pedidos");
           } else {
             localStorage.removeItem("hiperafarma_usuario");
           }
@@ -4239,7 +4239,7 @@ export default function App() {
   const fazerLogin = (u) => {
     localStorage.setItem("hiperafarma_usuario", JSON.stringify(u));
     setUsuario(u);
-    setAtivo(u.isDono ? "dashboard" : "meus-pedidos");
+    setAtivo(u.isDono ? "inicio" : "meus-pedidos");
   };
 
   const fazerLogout = () => {
@@ -4289,16 +4289,21 @@ export default function App() {
     hoje: pedidos.filter(p => new Date(p.criado_em).toDateString() === new Date().toDateString()).length,
   };
   const aguardandoDeposito = pedidos.filter(p => p.liberado_deposito === false).length;
+  // Administração = Plataforma HiperaFarma: tela inicial com um card por módulo.
+  const modulos = usuario.isDono ? modulosPlataforma({ usuario, aguardandoDeposito }) : null;
 
   const renderConteudo = () => {
     if (usuario.isDono) {
       switch (ativo) {
-        case "dashboard": return (
-          <>
-            <Dashboard stats={stats} pedidos={pedidos} manutencoes={manutencoes} farmacias={farmacias} aguardandoDeposito={aguardandoDeposito} onIrDeposito={() => setAtivo("deposito")} />
-            <IsolarModulo><Suspense fallback={null}><VisaoMateriais irPara={irPara} /></Suspense></IsolarModulo>
-          </>
+        case "inicio": return (
+          <IsolarModulo>
+            <Suspense fallback={<p style={{ color: C.cinzaT }}>Carregando…</p>}>
+              <InicioPlataforma modulos={modulos} irPara={irPara} usuario={usuario}
+                resumo={{ pendentes: stats.pendentes, urgentes: stats.urgentes, aguardandoDeposito, manutencoes: stats.manutencoes, farmaciasAtivas: stats.farmacias }} />
+            </Suspense>
+          </IsolarModulo>
         );
+        case "dashboard": return <Dashboard stats={stats} pedidos={pedidos} manutencoes={manutencoes} farmacias={farmacias} aguardandoDeposito={aguardandoDeposito} onIrDeposito={() => setAtivo("deposito")} />;
         case "pedidos": return <PedidosDono pedidos={pedidos} farmacias={farmacias} laboratorios={laboratorios} onAtualizar={carregarDados} />;
         case "deposito": return <Deposito pedidos={pedidos} farmacias={farmacias} onAtualizar={carregarDados} />;
         case "manutencoes": return <ManutencoesDono farmacias={farmacias} />;
@@ -4343,15 +4348,14 @@ export default function App() {
   };
 
   // Administração = Plataforma HiperaFarma (menu por módulos). Farmácias = mesma tela de sempre.
-  const grupos = usuario.isDono ? gruposMenu({ usuario, aguardandoDeposito }) : null;
-  const pagina = grupos ? tituloDaPagina(grupos, ativo) : null;
+  const pagina = modulos ? tituloDaPagina(modulos, ativo) : null;
 
   return (
     <MobileCtx.Provider value={isMobile}>
       <div style={{ display: "flex", minHeight: "100vh", background: C.cinzaF, fontFamily: "'Inter', sans-serif" }}>
         {isMobile && <TopBar onMenuOpen={() => setSidebarOpen(true)} />}
         {usuario.isDono ? (
-          <SidebarPlataforma grupos={grupos} ativo={ativo} setAtivo={(id) => irPara(id)} usuario={usuario} onSair={fazerLogout}
+          <SidebarPlataforma modulos={modulos} ativo={ativo} setAtivo={(id) => irPara(id)} usuario={usuario} onSair={fazerLogout}
             celular={isMobile} aberto={sidebarOpen} aoFechar={() => setSidebarOpen(false)} />
         ) : (
           <Sidebar
@@ -4362,7 +4366,7 @@ export default function App() {
           />
         )}
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-          {usuario.isDono && !isMobile ? <CabecalhoPlataforma grupo={pagina.grupo} titulo={pagina.titulo} usuario={usuario} /> : null}
+          {usuario.isDono && !isMobile ? <CabecalhoPlataforma modulo={pagina.modulo} titulo={pagina.titulo} usuario={usuario} irPara={irPara} /> : null}
           <main style={{
             flex: 1,
             padding: isMobile ? "16px 12px" : usuario.isDono ? "24px 28px" : 32,
@@ -4374,7 +4378,9 @@ export default function App() {
             {carregando && !pedidos.length ? <p style={{ color: C.cinzaT }}>Carregando...</p> : renderConteudo()}
           </main>
         </div>
-        {isMobile && <BottomNav ativo={ativo} setAtivo={usuario.isDono ? (id) => irPara(id) : setAtivo} isDono={usuario.isDono} />}
+        {isMobile && (usuario.isDono
+          ? <BarraInferiorPlataforma modulos={modulos} ativo={ativo} irPara={irPara} />
+          : <BottomNav ativo={ativo} setAtivo={setAtivo} isDono={false} />)}
       </div>
     </MobileCtx.Provider>
   );

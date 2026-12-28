@@ -5,17 +5,19 @@ import { platEntrar, sessaoAtual, temPermissao, SessaoExpirada } from "./api";
 
 const LOGO = "https://i.postimg.cc/pVwVTC9j/LOGO-VERTICALL-EM-PNG.png";
 
-// Menu da administração. Itens só aparecem se o usuário tem acesso ao módulo.
-export function gruposMenu({ usuario, aguardandoDeposito = 0 }) {
+// Módulos da administração. Cada um tem seu próprio menu; a tela inicial mostra um card por módulo.
+// Só aparecem módulos que o usuário pode usar (a conferência de verdade é no banco).
+export function modulosPlataforma({ usuario, aguardandoDeposito = 0 }) {
   const ehAdminLegado = usuario?.usuario === "admin";
   const semSessao = !sessaoAtual();
   const verMateriais = temPermissao("materiais") || (semSessao && ehAdminLegado);
   const adminPlataforma = temPermissao("plataforma", "admin") || (semSessao && ehAdminLegado);
   return [
-    { titulo: null, itens: [{ id: "dashboard", rotulo: "Visão geral", icone: "visao" }] },
     {
-      titulo: "Solicitação de pedidos",
+      id: "pedidos", curto: "Pedidos", titulo: "Solicitação de pedidos", icone: "pedidos", inicio: "dashboard",
+      descricao: "Pedidos das farmácias, depósito, manutenções, produtos e relatórios.",
       itens: [
+        { id: "dashboard", rotulo: "Painel", icone: "visao" },
         { id: "pedidos", rotulo: "Pedidos", icone: "pedidos" },
         { id: "deposito", rotulo: "Depósito", icone: "deposito", badge: aguardandoDeposito },
         { id: "manutencoes", rotulo: "Manutenções", icone: "manutencao" },
@@ -27,7 +29,8 @@ export function gruposMenu({ usuario, aguardandoDeposito = 0 }) {
       ],
     },
     verMateriais && {
-      titulo: "Controle de materiais",
+      id: "materiais", curto: "Materiais", titulo: "Controle de materiais", icone: "materiais", inicio: "mat-painel",
+      descricao: "Materiais de consumo interno: compras, envios às farmácias e custos.",
       itens: [
         { id: "mat-painel", rotulo: "Painel", icone: "painel" },
         { id: "mat-materiais", rotulo: "Materiais", icone: "materiais" },
@@ -37,27 +40,55 @@ export function gruposMenu({ usuario, aguardandoDeposito = 0 }) {
       ],
     },
     {
-      titulo: "Administração",
-      itens: [
-        { id: "farmacias", rotulo: "Farmácias", icone: "farmacia" },
-        adminPlataforma && { id: "usuarios", rotulo: "Usuários e permissões", icone: "usuarios" },
-        adminPlataforma && { id: "configuracoes", rotulo: "Configurações", icone: "config" },
-      ].filter(Boolean),
+      id: "farmacias", curto: "Farmácias", titulo: "Gerenciamento de farmácias", icone: "farmacia", inicio: "farmacias",
+      descricao: "Cadastro das unidades, logins e senhas de acesso.",
+      itens: [{ id: "farmacias", rotulo: "Farmácias", icone: "farmacia" }],
+    },
+    adminPlataforma && {
+      id: "usuarios", curto: "Usuários", titulo: "Usuários e permissões", icone: "usuarios", inicio: "usuarios",
+      descricao: "Quem pode acessar cada módulo da Plataforma.",
+      itens: [{ id: "usuarios", rotulo: "Usuários e permissões", icone: "usuarios" }],
+    },
+    adminPlataforma && {
+      id: "configuracoes", curto: "Ajustes", titulo: "Configurações", icone: "config", inicio: "configuracoes",
+      descricao: "Categorias, fornecedores e registro de alterações (auditoria).",
+      itens: [{ id: "configuracoes", rotulo: "Configurações", icone: "config" }],
     },
   ].filter(Boolean);
 }
 
-export const tituloDaPagina = (grupos, id) => {
-  for (const g of grupos) {
-    const it = g.itens.find((i) => i.id === id);
-    if (it) return { grupo: g.titulo, titulo: it.rotulo };
-  }
-  return { grupo: null, titulo: "" };
+export const moduloDaPagina = (modulos, id) => modulos.find((m) => m.itens.some((i) => i.id === id)) || null;
+
+export const tituloDaPagina = (modulos, id) => {
+  if (id === "inicio") return { modulo: null, titulo: "Início" };
+  const m = moduloDaPagina(modulos, id);
+  const it = m?.itens.find((i) => i.id === id);
+  return { modulo: m, titulo: it?.rotulo || "" };
 };
 
 const lerRecolhido = () => { try { return localStorage.getItem("plat_menu_recolhido") === "1"; } catch { return false; } };
 
-export function SidebarPlataforma({ grupos, ativo, setAtivo, usuario, onSair, celular, aberto, aoFechar }) {
+function ItemMenu({ it, sel, fino, ir }) {
+  return (
+    <button type="button" onClick={() => ir(it.id)} title={fino ? it.rotulo : undefined} aria-current={sel ? "page" : undefined}
+      style={{
+        width: "100%", display: "flex", alignItems: "center", gap: 10, height: 36, padding: fino ? 0 : "0 10px",
+        justifyContent: fino ? "center" : "flex-start", marginBottom: 2, borderRadius: 8, border: "none", cursor: "pointer",
+        background: sel ? T.branco : "transparent", color: sel ? T.azul : "rgba(255,255,255,0.82)",
+        fontWeight: sel ? 700 : 500, fontSize: 13.5, fontFamily: "inherit", textAlign: "left", position: "relative",
+      }}
+      onMouseEnter={(e) => { if (!sel) e.currentTarget.style.background = "rgba(255,255,255,0.08)"; }}
+      onMouseLeave={(e) => { if (!sel) e.currentTarget.style.background = "transparent"; }}>
+      <Icone nome={it.icone} tamanho={17} cor={sel ? T.azul : "rgba(255,255,255,0.82)"} />
+      {!fino ? <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{it.rotulo}</span> : null}
+      {it.badge ? (
+        <span style={{ marginLeft: fino ? 0 : "auto", position: fino ? "absolute" : "static", top: 3, right: 6, minWidth: 18, height: 18, borderRadius: 9, background: T.amarelo, color: T.azulEscuro, fontSize: 11, fontWeight: 800, display: "grid", placeItems: "center", padding: "0 5px" }}>{it.badge}</span>
+      ) : null}
+    </button>
+  );
+}
+
+export function SidebarPlataforma({ modulos, ativo, setAtivo, usuario, onSair, celular, aberto, aoFechar }) {
   const [recolhido, setRecolhido] = useState(lerRecolhido);
   const fino = recolhido && !celular;
   const alternar = () => {
@@ -67,6 +98,7 @@ export function SidebarPlataforma({ grupos, ativo, setAtivo, usuario, onSair, ce
   };
   if (celular && !aberto) return null;
   const ir = (id) => { setAtivo(id); if (celular && aoFechar) aoFechar(); };
+  const atual = moduloDaPagina(modulos, ativo);
 
   return (
     <>
@@ -76,46 +108,39 @@ export function SidebarPlataforma({ grupos, ativo, setAtivo, usuario, onSair, ce
         transition: "width 0.18s ease",
         ...(celular ? { position: "fixed", top: 0, left: 0, bottom: 0, zIndex: 1000, overflowY: "auto" } : { position: "sticky", top: 0, height: "100vh" }),
       }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: fino ? "18px 0 14px" : "18px 16px 14px", justifyContent: fino ? "center" : "flex-start" }}>
+        <div style={{ position: "relative", display: "flex", flexDirection: "column", alignItems: "center", gap: 6, padding: fino ? "18px 0 14px" : "18px 16px 14px" }}>
           {fino ? (
             <div style={{ width: 34, height: 34, borderRadius: 8, background: "rgba(255,255,255,0.12)", display: "grid", placeItems: "center", fontWeight: 800, fontSize: 15 }}>H</div>
           ) : (
-            <img src={LOGO} alt="HiperaFarma" style={{ height: 40, width: "auto" }} />
+            <>
+              <img src={LOGO} alt="HiperaFarma" style={{ width: 112, height: "auto" }} />
+              <div style={{ fontSize: 10.5, color: "rgba(255,255,255,0.6)", fontWeight: 700, letterSpacing: "0.12em" }}>PLATAFORMA</div>
+            </>
           )}
-          {!fino ? <div style={{ fontSize: 11, lineHeight: 1.25, color: "rgba(255,255,255,0.65)", fontWeight: 600, letterSpacing: "0.04em" }}>PLATAFORMA<br />HIPERAFARMA</div> : null}
           {celular ? (
-            <button type="button" onClick={aoFechar} aria-label="Fechar menu" style={{ marginLeft: "auto", background: "none", border: "none", color: "rgba(255,255,255,0.8)", cursor: "pointer", display: "flex" }}><Icone nome="fechar" /></button>
+            <button type="button" onClick={aoFechar} aria-label="Fechar menu" style={{ position: "absolute", top: 14, right: 12, background: "none", border: "none", color: "rgba(255,255,255,0.8)", cursor: "pointer", display: "flex" }}><Icone nome="fechar" /></button>
           ) : null}
         </div>
 
         <nav style={{ flex: 1, overflowY: "auto", padding: fino ? "4px 10px" : "4px 10px 12px" }}>
-          {grupos.map((g, gi) => (
-            <div key={g.titulo || gi} style={{ marginTop: gi === 0 ? 0 : 12 }}>
-              {g.titulo && !fino ? (
-                <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", color: "rgba(255,255,255,0.45)", padding: "0 10px 6px" }}>{g.titulo}</div>
-              ) : g.titulo ? <div style={{ height: 1, background: "rgba(255,255,255,0.12)", margin: "0 6px 8px" }} /> : null}
-              {g.itens.map((it) => {
-                const sel = ativo === it.id;
-                return (
-                  <button key={it.id} type="button" onClick={() => ir(it.id)} title={fino ? it.rotulo : undefined} aria-current={sel ? "page" : undefined}
-                    style={{
-                      width: "100%", display: "flex", alignItems: "center", gap: 10, height: 34, padding: fino ? 0 : "0 10px",
-                      justifyContent: fino ? "center" : "flex-start", marginBottom: 2, borderRadius: 8, border: "none", cursor: "pointer",
-                      background: sel ? T.branco : "transparent", color: sel ? T.azul : "rgba(255,255,255,0.82)",
-                      fontWeight: sel ? 700 : 500, fontSize: 13.5, fontFamily: "inherit", textAlign: "left", position: "relative",
-                    }}
-                    onMouseEnter={(e) => { if (!sel) e.currentTarget.style.background = "rgba(255,255,255,0.08)"; }}
-                    onMouseLeave={(e) => { if (!sel) e.currentTarget.style.background = "transparent"; }}>
-                    <Icone nome={it.icone} tamanho={17} cor={sel ? T.azul : "rgba(255,255,255,0.82)"} />
-                    {!fino ? <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{it.rotulo}</span> : null}
-                    {it.badge ? (
-                      <span style={{ marginLeft: fino ? 0 : "auto", position: fino ? "absolute" : "static", top: 3, right: 6, minWidth: 18, height: 18, borderRadius: 9, background: T.amarelo, color: T.azulEscuro, fontSize: 11, fontWeight: 800, display: "grid", placeItems: "center", padding: "0 5px" }}>{it.badge}</span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
+          <ItemMenu it={{ id: "inicio", rotulo: "Início", icone: "visao" }} sel={ativo === "inicio"} fino={fino} ir={ir} />
+          {atual ? (
+            <>
+              {!fino ? (
+                <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", color: "rgba(255,255,255,0.45)", padding: "14px 10px 6px" }}>{atual.titulo}</div>
+              ) : <div style={{ height: 1, background: "rgba(255,255,255,0.12)", margin: "10px 6px 8px" }} />}
+              {atual.itens.map((it) => <ItemMenu key={it.id} it={it} sel={ativo === it.id} fino={fino} ir={ir} />)}
+            </>
+          ) : (
+            <>
+              {!fino ? (
+                <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", color: "rgba(255,255,255,0.45)", padding: "14px 10px 6px" }}>Módulos</div>
+              ) : <div style={{ height: 1, background: "rgba(255,255,255,0.12)", margin: "10px 6px 8px" }} />}
+              {modulos.map((m) => (
+                <ItemMenu key={m.id} it={{ id: m.inicio, rotulo: m.titulo, icone: m.icone, badge: m.itens.reduce((t, i) => t + (i.badge || 0), 0) }} sel={false} fino={fino} ir={ir} />
+              ))}
+            </>
+          )}
         </nav>
 
         <div style={{ borderTop: "1px solid rgba(255,255,255,0.12)", padding: fino ? "10px" : "12px 12px" }}>
@@ -141,13 +166,26 @@ export function SidebarPlataforma({ grupos, ativo, setAtivo, usuario, onSair, ce
   );
 }
 
-export function CabecalhoPlataforma({ grupo, titulo, usuario }) {
+const migalha = { background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", fontSize: 13, color: T.textoSec, whiteSpace: "nowrap" };
+
+export function CabecalhoPlataforma({ modulo, titulo, usuario, irPara }) {
   const hojeTxt = new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long" });
   const hoje = hojeTxt.charAt(0).toUpperCase() + hojeTxt.slice(1);
   return (
     <header style={{ height: 56, display: "flex", alignItems: "center", gap: 10, padding: "0 28px", background: T.branco, borderBottom: `1px solid ${T.linha}`, position: "sticky", top: 0, zIndex: 50 }}>
       <nav aria-label="Você está em" style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: T.textoSec, minWidth: 0 }}>
-        {grupo ? <><span style={{ whiteSpace: "nowrap" }}>{grupo}</span><Icone nome="seta" tamanho={14} cor={T.textoTer} /></> : null}
+        {modulo ? (
+          <>
+            <button type="button" onClick={() => irPara("inicio")} style={migalha}>Início</button>
+            <Icone nome="seta" tamanho={14} cor={T.textoTer} />
+            {modulo.itens.length > 1 ? (
+              <>
+                <button type="button" onClick={() => irPara(modulo.inicio)} style={migalha}>{modulo.titulo}</button>
+                <Icone nome="seta" tamanho={14} cor={T.textoTer} />
+              </>
+            ) : null}
+          </>
+        ) : null}
         <span style={{ color: T.texto, fontWeight: 600, whiteSpace: "nowrap" }}>{titulo}</span>
       </nav>
       <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 14, fontSize: 12.5, color: T.textoSec }}>
@@ -237,4 +275,31 @@ export function useTratarErro(setErro) {
     if (e instanceof SessaoExpirada) { expirou(); return; }
     setErro(e?.message || "Erro inesperado.");
   };
+}
+
+// Barra de baixo no celular: Início + atalhos do módulo atual (ou dos módulos, na tela inicial).
+export function BarraInferiorPlataforma({ modulos, ativo, irPara }) {
+  const atual = moduloDaPagina(modulos, ativo);
+  const itens = [
+    { id: "inicio", rotulo: "Início", icone: "visao" },
+    ...(atual ? atual.itens.slice(0, 4) : modulos.slice(0, 4).map((m) => ({ id: m.inicio, rotulo: m.curto, icone: m.icone }))),
+  ];
+  return (
+    <nav style={{ position: "fixed", bottom: 0, left: 0, right: 0, height: 60, zIndex: 800, background: T.branco, borderTop: `1px solid ${T.linha}`, display: "flex" }}>
+      {itens.map((it) => {
+        const sel = ativo === it.id;
+        return (
+          <button key={it.id} type="button" onClick={() => irPara(it.id)} style={{
+            flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3,
+            background: "none", border: "none", borderTop: `2px solid ${sel ? T.azul : "transparent"}`, cursor: "pointer", fontFamily: "inherit",
+            color: sel ? T.azul : T.textoSec, position: "relative",
+          }}>
+            <Icone nome={it.icone} tamanho={20} />
+            <span style={{ fontSize: 10.5, fontWeight: sel ? 700 : 500, maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: "0 2px" }}>{it.rotulo}</span>
+            {it.badge ? <span style={{ position: "absolute", top: 6, left: "56%", minWidth: 16, height: 16, borderRadius: 8, background: T.amarelo, color: T.azulEscuro, fontSize: 10, fontWeight: 800, display: "grid", placeItems: "center", padding: "0 4px" }}>{it.badge}</span> : null}
+          </button>
+        );
+      })}
+    </nav>
+  );
 }
